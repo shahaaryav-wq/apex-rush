@@ -1611,8 +1611,10 @@ function skidMist(draws,d,car){
 }
 let dust=[],skids=[],previousAxle=null,fxDriver=null,fxRandom=seed(761),lastFxPosition=0;
 function addEffects(draws,d,car,dt){
- if(fxDriver!==d||abs(lastFxPosition-d.s)>20){
-  smoke=[];smokeLast=-1;skids=[];dust=[];previousAxle=null;fxDriver=d
+ // Each interpolated view is transient. The frame history lasts until respawn.
+ const history=d.prevFrame||d;
+ if(fxDriver!==history||abs(lastFxPosition-d.s)>20){
+  smoke=[];smokeLast=-1;skids=[];dust=[];previousAxle=null;fxDriver=history
  }
  lastFxPosition=d.s;
  const m=effects;m.a=[];
@@ -1698,6 +1700,9 @@ function shortArc(a){return atan2(sin(a),cos(a))}
 // A critically damped spring for camera orientation. Every target is in world
 // space so a change of surface normal cannot rotate the camera in one frame.
 function settle(c,key,goal,k,dt,maxRate=Infinity){
+ // The first animation timestamp after start/resume can precede the input.
+ // With no elapsed time an unrestricted spring would evaluate Infinity * 0.
+ if(dt<=0)return c[key];
  const last=c[key],velocity=key+'Rate',v=c[velocity]||0;
  let off=last-goal,decay=Math.exp(-k*dt),a=v+k*off;
  let pos=goal+(off+a*dt)*decay;

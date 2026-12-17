@@ -671,27 +671,39 @@ function playback(data,time){
 // Both are relative to the local ribbon, so a change in road bearing must be
 // subtracted from both. No heading recovery towards the track tangent.
 function initSummer(d){
- d.prevFrame=null;d.beta=0;d.yawSpeed=0;d.yawKick=0;d.driftGrip=0;d.driftSign=0;d.driftTime=0;
+ d.prevFrame=null;d.beta=0;d.yawSpeed=0;d.yawKick=0;d.driftGrip=0;d.driftSign=0;
  d.tip=0;d.tipSpeed=0;d.wallLoad=0;d.wallSide=0;d.wallContact=false;
  d.tumble=null;d.stranded=false;d.sliding=0;d.rollLift=0
 }
 function summerLimit(v){
  return min(1.6,abs(v)*.072,61/(abs(v)+11))
 }
+// Normalized grip changes estimated from PolyTrack's Summer 1 replay graph
+// at ~27.5 ms intervals. The body angle is tuned separately for Apex Rush.
+const breakaway=[0,.235,.485,.69,.835,.925,.96,.98,1];
+const recovery=[0,.026,.073,.158,.395,.751,1];
+function slideProgress(value,curve,dt){
+ // Resume from the current grip when a key is tapped or released mid-slide.
+ let i=0;
+ while(i<curve.length-2&&curve[i+1]<value)i++;
+ const t=i+(value-curve[i])/(curve[i+1]-curve[i])+dt/.0275;
+ if(t>=curve.length-1)return 1;
+ const j=floor(t);
+ return lerp(curve[j],curve[j+1],t-j)
+}
 function summerGrip(d,input,q,dt){
  const v=d.speed,ab=abs(v),dir=signOf(v),braking=input.brake&&v>1,air=!!d.flight;
  d.yawKick=exp(d.yawKick,0,3.65,dt);
  if(!air){
   // A brake tap while steering breaks rear traction, with or without throttle.
-  // A short grace period lets the driver feather the direction keys mid-corner.
   const turning=abs(input.dir)>.16,requested=braking||input.drift;
   const entry=requested&&turning&&v>14&&!d.stun;
   if(entry&&(!d.driftSign||d.driftGrip<.1))d.driftSign=signOf(input.dir);
   const opposite=input.dir*d.driftSign<-.14;
-  d.driftTime=entry&&!opposite?.115:max(0,d.driftTime-dt);
-  const hold=d.driftTime>0&&d.driftSign&&v>11&&!opposite&&!d.stun;
-  d.driftGrip=exp(d.driftGrip,hold?1:0,hold?7.7:opposite?11.8:6.3,dt);
-  if(d.driftGrip<.045&&!hold){d.driftSign=0;d.driftGrip=0}
+  const hold=entry&&!opposite;
+  d.driftGrip=hold?slideProgress(d.driftGrip,breakaway,dt):
+    1-slideProgress(1-d.driftGrip,recovery,dt*(opposite?1.28:1));
+  if(d.driftGrip<.0001&&!hold){d.driftSign=0;d.driftGrip=0}
   const grip=d.driftGrip;
   let drive=input.gas?(v<0?29:15.8):0;
   if(input.brake)drive=v>0?-33.8:(input.gas?0:-9.8);
@@ -708,23 +720,26 @@ function summerGrip(d,input,q,dt){
   d.speed=clamp(v+accel*dt,-15,85);
   // The bank adds cornering force only to a car already turning into it.
   const assist=max(0,sin(q.bank)*d.steer);
-  const turnGain=(.41+.17*ease(37,60,v))*grip;
+  const turnGain=(.28+.12*ease(37,60,v))*grip;
   const target=d.steer*summerLimit(v)*dir*(1+turnGain+.26*assist+(braking&&!hold?.077:0));
   const counter=opposite||d.steer*d.yawSpeed<-.12;
   d.yawSpeed=exp(d.yawSpeed,target,counter?14.5:grip>.1?9.8:11.7,dt);
   // Weight transfer moves the rear out. Front grip responds first and the
   // remaining slip angle influences the actual line as the tyres hook up.
-  const aim=d.driftSign*grip*(.185+.23*sat(ab/46)+.127*abs(d.steer))+.032*d.steer*sat(ab/30);
+  // Limit the rear swing at high speed and make partial steering count.
+  const lock=abs(d.steer),swing=rad*(9.5-4*ease(35,60,ab))*ease(11,29,ab);
+  const aim=d.driftSign*grip*swing*(.32+.68*lock)+(.032-.014*grip)*d.steer*sat(ab/30);
   const old=d.beta;
-  d.beta=exp(old,aim,d.stun?2.1:opposite?10.1:grip>.12?6.4:8.8,dt);
-  d.slip+=dt*(d.yawSpeed+d.yawKick+.103*sin(q.bank))+(old-d.beta)*.22;
+  const response=d.stun?2.1:!grip?8.8:hold?9.2:opposite?23:18;
+  d.beta=exp(old,aim,response,dt);
+  d.slip+=dt*(d.yawSpeed+d.yawKick+.103*sin(q.bank))+(old-d.beta)*(.22-.06*grip);
   d.ride=d.driftSign*grip;
-  d.sliding=sat((abs(d.beta)-.036)*2.48)*sat(ab/19)
+  d.sliding=sat((abs(d.beta)-.036)*(2.48+3.02*grip))*sat(ab/19)
  }else{
   // Steering in flight can trim the car's attitude but cannot redirect
   // the entire flight path. A sideways landing will scrub off speed.
   d.beta=clamp(d.beta+(d.yawSpeed*.31+d.steer*.88-d.beta*1.54)*dt,-.83,.83);
-  d.yawSpeed*=Math.exp(-dt*3);d.driftGrip=0;d.driftTime=0;d.ride=0;d.sliding=0
+  d.yawSpeed*=Math.exp(-dt*3);d.driftGrip=0;d.driftSign=0;d.ride=0;d.sliding=0
  }
  d.tipSpeed+=(-d.tip*58-d.tipSpeed*9.6)*dt;d.tip+=d.tipSpeed*dt;
  d.rollLift=1.19*abs(sin(d.tip));
@@ -800,7 +815,7 @@ function summerImpact(d,q,b,sideSpeed,dt){
   d.yawKick+=sg*(front?-1:1)*min(3.3,(.056+.013*closing)*closing);
   d.speed=signOf(d.speed)*min(ab,Math.hypot(forward,side))*clamp(.965-.025*closing,.49,.95);
   d.stun=closing>7?.14:.043;
-  d.driftGrip*=.42;d.driftTime=0
+  d.driftGrip*=.42
  }
  if(pinned){
   d.speed*=Math.exp(-dt*(.45+.64*pressure+.096*closing));

@@ -208,6 +208,18 @@ kbd{display:inline-flex;align-items:center;justify-content:center;font:inherit;f
 @media(max-aspect-ratio:9/10){#ahead{top:26.5%;font-size:12px;left:3.5%}#notice{top:20%}}
 @media(max-height:480px){#ahead{font-size:11px}}
 
+#angle{font-weight:950;letter-spacing:.035em;color:var(--sun);font-size:1em;text-shadow:0 .1em .25em #06162f;margin-bottom:.4em}
+#recover{display:flex;position:absolute;left:50%;bottom:16%;transform:translateX(-50%) skewX(-9deg);gap:.7em;align-items:center;justify-content:center;border-radius:.38em;padding:.75em 1.24em;color:var(--ink);background:var(--sun);box-shadow:0 .18em 0 #b98300;font-size:clamp(16px,1.54vw,25px);font-weight:950;white-space:nowrap;text-transform:uppercase}
+#recover:hover{filter:brightness(1.12)}
+#recover kbd{background:var(--ink);color:white}
+#hud.touch #recover{bottom:31%}
+#hud.touch #recover kbd{display:none}
+#pad #slideKey{color:var(--sun);border-color:var(--sun)}
+#pad #slideKey.held{color:var(--ink);background:var(--sun)}
+.technique{font-size:clamp(13px,1.68vh,16px);line-height:1.42;margin:.85em auto;color:#ffdf47;font-weight:800}
+@media(max-aspect-ratio:9/10){#pad:has(#slideKey:not([hidden])) button{min-width:16.5vw;width:16.5vw;font-size:clamp(11px,3.1vw,16px)}}
+@media(max-height:520px){#recover{font-size:13px}.technique{font-size:12px}}
+
 </style></head><body>
 <canvas id="world" aria-label="3D racing circuit"></canvas>
 <div hidden id="error">Apex Rush needs WebGL 2. Try a recent browser with graphics acceleration enabled.</div>
@@ -270,10 +282,11 @@ kbd{display:inline-flex;align-items:center;justify-content:center;font:inherit;f
  </div>
  <div id="notice" hidden></div><div id="prompt"></div>
  <div id="runProgress"><div id="bar"><i></i></div><div id="checkpoints"></div></div>
- <div id="speedo"><b id="speed">0</b><span>km/h</span><div id="rev"></div></div>
+ <button id="recover" hidden><span data-icon="reset"></span><span id="where"></span><kbd>R</kbd></button>
+ <div id="speedo"><div id="angle" hidden></div><b id="speed">0</b><span>km/h</span><div id="rev"></div></div>
  <div id="pad">
   <div><button data-key="ArrowLeft" aria-label="Steer left" data-icon="left"></button><button data-key="ArrowRight" aria-label="Steer right" data-icon="right"></button></div>
-  <div><button data-key="ArrowDown" aria-label="Brake">Brake</button><button data-key="ArrowUp" aria-label="Accelerate">Gas</button></div>
+  <div><button data-key="DriftGas" id="slideKey" hidden aria-label="Drift and accelerate">Drift</button><button data-key="ArrowDown" aria-label="Brake">Brake</button><button data-key="ArrowUp" aria-label="Accelerate">Gas</button></div>
  </div>
 </section>
 <div id="modal" hidden><section id="panel" role="dialog" aria-modal="true" aria-labelledby="dialogTitle"></section></div>
@@ -372,13 +385,13 @@ function buildRoute(def){
    let from=tally,N=Math.ceil(n*G/1.26);
    for(let i=1;i<=N;i++){
     let t=i/N,[x,y,z,h,w,g=0,b=0,k=0,kind='S',outer=w]=fn(t);
-    push(pt(x,y,z),h,g,b,G*w,kind,k/G,G*outer)
+    push(pt(x,y,z),h,g,b,G*w*.817,kind,k/G,G*outer*.817)
    }
    parts.push([name,from,tally]);return from
   }
   function turn(s,sg,a,r,wall=false){turns.push({s,end:tally,sg,angle:a,radius:r*G,wall})}
   const cp=()=>cps.push(tally);
-  push(pt(70,11,4),0,0,0,G*2);
+  push(pt(70,11,4),0,0,0,G*2*.817);
   span('grid',6,t=>[70-6*t,11,4,0,2]);
   start=tally;
   span('grid exit',2,t=>[origin[0]-2*t,11,4,0,2]);
@@ -494,6 +507,7 @@ class Run{
   this.s=this.cp?this.track.cps[this.cp-1]+1:this.track.start;
   this.waiting=this.cp>0;this.speed=0;this.x=0;this.heading=0;this.slip=0;this.steer=0;this.spin=0;
   this.wreck=0;this.slide=0;this.hit=0;this.boost=0;this.flight=null;this.rise=0;this.tilt=0;this.fall=0;this.offset=0;this.stun=0;this.kick=0;this.ride=0;
+  if(this.track.def.id===0)initSummer(this);
   this.events=[['reset']]
  }
  update(input,dt){
@@ -501,7 +515,8 @@ class Run{
   if(this.done)return;
   if(!this.moving&&!input.gas&&!input.brake)return;
   this.moving=true;this.time+=dt;this.brake=input.brake;
-  if(this.time>=this.recording.length/15&&this.time<3600)this.recording.push([round(this.s*20),round(this.x*50),round(this.heading*500),round(this.rise*20),round(this.tilt*400),round(this.steer*20)]);
+  if(this.time>=this.recording.length/15&&this.time<3600)this.recording.push([round(this.s*20),round(this.x*50),round(this.heading*500),round(this.rise*20),round(this.tilt*400),round(this.steer*20),...(r.def.id===0?[round(this.tip*400),round(this.rollLift*50)]:[])]);
+  if(this.tumble){summerTumble(this,dt);return}
   if(this.waiting){
    if(!input.gas&&!input.brake)return;
    this.waiting=false;this.speed=input.gas&&!input.brake?(r.def.id===0&&this.cp===3?26:22):0
@@ -517,74 +532,81 @@ class Run{
   let q=r.sample(this.s),air=!!this.flight,turn=input.dir,was=this.s;
   this.hit=max(0,this.hit-dt);this.stun=max(0,this.stun-dt);this.boost=max(0,this.boost-dt);this.kick=exp(this.kick,0,13,dt);
   this.steer=exp(this.steer,turn,turn?10.4:15,dt);
-  let v=this.speed,ab=abs(v),braking=input.brake&&v>1,drift=input.drift&&!air&&v>14;
-  if(!air){
-   let accel=input.gas?(v<0?31:15.8):0;
-   if(input.brake)accel=v>0?-31.2:(input.gas?0:-9.8);
-   if(!input.gas&&!input.brake)accel=-signOf(v)*min(3.48,ab/dt);
-   let drag=(.00312*v*ab)+(drift?7.6:0)+signOf(v)*abs(this.steer)*(.16+ab*.015);
-   if(this.stun)accel=min(0,accel);
-   if(braking)this.boost=0;
-   v+=(accel-drag-12.8*q.f[1])*dt;
-   if(this.boost>.79&&!input.brake)v+=44*dt;
-   this.speed=clamp(v,-15.5,88);
-  }
-  v=this.speed;
-  let rate=maxYaw(v);
-  let corner=q.k*v*curveLoad(q);
-  let inputRate=this.steer*rate*(drift?1.48:braking?1.1:1)*signOf(v);
-  this.heading+=dt*((air?.49:1)*inputRate-corner-this.heading*(air?1.55:drift?1.21:1.57));
-  this.heading=clamp(this.heading,-1.16,1.16);
-  this.slip=exp(this.slip,this.heading,air?1.68:drift?3.42:8.11,dt);
-  this.ride=exp(this.ride,drift?this.steer:0,7.5,dt);
-  // On a vertical bank, excess momentum carries the car up the face.
-  // If you lose speed, gravity pulls you down towards the open lip.
-  let gravity=q.kind==='W'?6.85*sin(q.bank)*clamp(1-(v/55)**2,-.57,1):0;
-  this.slide=exp(this.slide,gravity,4.4,dt);
-  let sideSpeed=sin(this.slip)*v+this.slide;
-  let ds=cos(this.slip)*v*dt/clamp(1-this.x*q.k*cos(q.bank),.78,1.18);
-  if(q.kind==='gap')ds*=1.013;
-  this.s=max(r.start-17,this.s+ds);
-  if(this.s<=r.start-17)this.speed=max(0,this.speed);
-  this.spin+=v*dt;this.x+=sideSpeed*dt;
-  let b=r.sample(this.s),edge=edgeWidth(b,this.x)-1.415;
+  let sideSpeed,b,edge;
   const fall=(why)=>{
    this.fall=dt;this.flight=null;this.offset=sideSpeed;this.events.push(['fall',why]);
   };
-  const wreck=(why)=>{
-   this.wreck=.59;this.flight=null;this.boost=0;this.speed=0;this.kick=1.4;this.hit=.56;
-   this.events.push(['hit'],['crash',why]);
-  };
-  if(!air&&abs(this.x)>edge){
-   let sg=signOf(this.x);
-   if(unguarded(b,sg)){
-    if(abs(this.x)>edge+.96){
-     fall(b.kind==='W'?'Off the wall':b.kind==='N'?'Off the bridge':b.kind==='land'?'Missed landing':'Over the edge');return
-    }
-   }else{
-    this.x=sg*(edge-.024);
-    if(sideSpeed*sg>0){
-     const impact=abs(sideSpeed);
-     if(impact>23.5){wreck('Heavy impact');return}
-     if(this.hit<=0&&ab>3){
-      this.speed*=clamp(.845-impact*.022,.34,.85);this.hit=.39;this.stun=.15;this.boost=0;
-      this.kick=sat(ab/44)*.95;this.events.push(['hit'])
+  if(r.def.id===0){
+   const move=summerGrip(this,input,q,dt);
+   sideSpeed=move.lateral;b=move.b;edge=edgeWidth(b,this.x)-1.415;
+   if(!air&&summerImpact(this,q,b,sideSpeed,dt))return
+  }else{
+   let v=this.speed,ab=abs(v),braking=input.brake&&v>1,drift=input.drift&&!air&&v>14;
+   if(!air){
+    let accel=input.gas?(v<0?31:15.8):0;
+    if(input.brake)accel=v>0?-31.2:(input.gas?0:-9.8);
+    if(!input.gas&&!input.brake)accel=-signOf(v)*min(3.48,ab/dt);
+    let drag=(.00312*v*ab)+(drift?7.6:0)+signOf(v)*abs(this.steer)*(.16+ab*.015);
+    if(this.stun)accel=min(0,accel);
+    if(braking)this.boost=0;
+    v+=(accel-drag-12.8*q.f[1])*dt;
+    if(this.boost>.79&&!input.brake)v+=44*dt;
+    this.speed=clamp(v,-15.5,88);
+   }
+   v=this.speed;
+   let rate=maxYaw(v);
+   let corner=q.k*v*curveLoad(q);
+   let inputRate=this.steer*rate*(drift?1.48:braking?1.1:1)*signOf(v);
+   this.heading+=dt*((air?.49:1)*inputRate-corner-this.heading*(air?1.55:drift?1.21:1.57));
+   this.heading=clamp(this.heading,-1.16,1.16);
+   this.slip=exp(this.slip,this.heading,air?1.68:drift?3.42:8.11,dt);
+   this.ride=exp(this.ride,drift?this.steer:0,7.5,dt);
+   // On a vertical bank, excess momentum carries the car up the face.
+   // If you lose speed, gravity pulls you down towards the open lip.
+   let gravity=q.kind==='W'?6.85*sin(q.bank)*clamp(1-(v/55)**2,-.57,1):0;
+   this.slide=exp(this.slide,gravity,4.4,dt);
+   sideSpeed=sin(this.slip)*v+this.slide;
+   let ds=cos(this.slip)*v*dt/clamp(1-this.x*q.k*cos(q.bank),.78,1.18);
+   if(q.kind==='gap')ds*=1.013;
+   this.s=max(r.start-17,this.s+ds);
+   if(this.s<=r.start-17)this.speed=max(0,this.speed);
+   this.spin+=v*dt;this.x+=sideSpeed*dt;
+   b=r.sample(this.s);edge=edgeWidth(b,this.x)-1.415;
+   const wreck=(why)=>{
+    this.wreck=.59;this.flight=null;this.boost=0;this.speed=0;this.kick=1.4;this.hit=.56;
+    this.events.push(['hit'],['crash',why]);
+   };
+   if(!air&&abs(this.x)>edge){
+    let sg=signOf(this.x);
+    if(unguarded(b,sg)){
+     if(abs(this.x)>edge+.96){
+      fall(b.kind==='W'?'Off the wall':b.kind==='N'?'Off the bridge':b.kind==='land'?'Missed landing':'Over the edge');return
      }
-     this.heading=-sg*signOf(v)*min(.33,.074+impact*.013);
-     this.slip=-sg*signOf(v)*min(.27,.045+impact*.011);
+    }else{
+     this.x=sg*(edge-.024);
+     if(sideSpeed*sg>0){
+      const impact=abs(sideSpeed);
+      if(impact>23.5){wreck('Heavy impact');return}
+      if(this.hit<=0&&ab>3){
+       this.speed*=clamp(.845-impact*.022,.34,.85);this.hit=.39;this.stun=.15;this.boost=0;
+       this.kick=sat(ab/44)*.95;this.events.push(['hit'])
+      }
+      this.heading=-sg*signOf(v)*min(.33,.074+impact*.013);
+      this.slip=-sg*signOf(v)*min(.27,.045+impact*.011);
+     }
     }
    }
-  }
-  for(let h of r.hazards){
-   let penetration=h.w+1.12-abs(this.x-h.x);
-   if(this.s<h.s-1.65||this.s>h.end+1.61||penetration<=0)continue;
-   let sg=h.sg||signOf(this.x-h.x)||1;
-   if(penetration>.64||signOf(this.x-h.x)!==sg){wreck(h.sg?'Missed gate':'Hit divider');return}
-   this.x=h.x+(h.w+1.136)*sg;
-   if(this.hit<=0){
-    this.speed*=.51;this.boost=0;this.stun=.22;this.hit=.55;this.kick=1.18;this.events.push(['hit'])
+   for(let h of r.hazards){
+    let penetration=h.w+1.12-abs(this.x-h.x);
+    if(this.s<h.s-1.65||this.s>h.end+1.61||penetration<=0)continue;
+    let sg=h.sg||signOf(this.x-h.x)||1;
+    if(penetration>.64||signOf(this.x-h.x)!==sg){wreck(h.sg?'Missed gate':'Hit divider');return}
+    this.x=h.x+(h.w+1.136)*sg;
+    if(this.hit<=0){
+     this.speed*=.51;this.boost=0;this.stun=.22;this.hit=.55;this.kick=1.18;this.events.push(['hit'])
+    }
+    this.slip=this.heading=.182*sg
    }
-   this.slip=this.heading=.182*sg
   }
   for(let [start,end] of r.boosts){
    if(was<start&&this.s>=start){this.boost=1.59;this.events.push(['boost'])}
@@ -603,11 +625,21 @@ class Run{
    this.x-=jump.g.offset*(progress-jump.progress);jump.progress=progress;
    jump.vy-=jump.g.gravity*dt;jump.y+=jump.vy*dt;
    this.rise=jump.y-b.p[1];this.tilt=atan2(jump.vy,max(28,this.speed))*(input.brake?.31:.77);
+   if(r.def.id===0){
+    let align=ease(0,5,this.s-jump.g.s);
+    this.tilt=lerp(Math.atan(jump.g.slope),atan2(jump.vy,max(28,this.speed))*(input.brake?.38:.87),align);
+    if(jump.vy<0)this.tilt*=ease(0,2.7,this.rise)
+   }
    if(this.s>=jump.g.end){
     if(this.rise<-.54){fall('Need more speed');return}
     if(this.rise<=0){
      if(abs(this.x)>edge+.82){fall('Missed landing');return}
-     this.speed*=1-min(.31,abs(this.slip)*.32);
+     if(r.def.id===0){
+      let angle=abs(this.beta);
+      this.speed*=1-clamp(angle*.58+abs(this.slip)*.28,0,.61);
+      this.yawKick+=this.beta*2.35;this.tipSpeed-=this.beta*6;
+      if(angle>.3)this.events.push(['hit'])
+     }else this.speed*=1-min(.31,abs(this.slip)*.32);
      this.flight=null;this.rise=0;this.tilt=0;this.kick=.83;this.events.push(['land'])
     }
    }else if(jump.y<jump.g.base-.55&&jump.vy<0){fall('Need more speed');return}
@@ -631,7 +663,154 @@ function playback(data,time){
  if(!data||!data.length)return null;
  let f=time*15,i=floor(f),a=data[i],b=data[i+1]||a;
  if(!a)return null;
- let v=[20,50,500,20,400,20];return a.map((n,j)=>lerp(n,b[j],f-i)/v[j])
+ let v=[20,50,500,20,400,20,400,50];
+ if(a.length===8&&abs(a[0]-b[0])>250)return a.map((n,j)=>n/v[j]);
+ return a.map((n,j)=>lerp(n,b[j],f-i)/v[j])
+}
+// Summer 1. Heading is the chassis direction and slip is the direction of travel.
+// Both are relative to the local ribbon, so a change in road bearing must be
+// subtracted from both. No heading recovery towards the track tangent.
+function initSummer(d){
+ d.prevFrame=null;d.beta=0;d.yawSpeed=0;d.yawKick=0;d.driftGrip=0;d.driftSign=0;d.driftTime=0;
+ d.tip=0;d.tipSpeed=0;d.wallLoad=0;d.wallSide=0;d.wallContact=false;
+ d.tumble=null;d.stranded=false;d.sliding=0;d.rollLift=0
+}
+function summerLimit(v){
+ return min(1.6,abs(v)*.072,61/(abs(v)+11))
+}
+function summerGrip(d,input,q,dt){
+ const v=d.speed,ab=abs(v),dir=signOf(v),braking=input.brake&&v>1,air=!!d.flight;
+ d.yawKick=exp(d.yawKick,0,3.65,dt);
+ if(!air){
+  // A brake tap can start a slide. Hold drift to keep it going, or countersteer
+  // to bring the rear back. Grip returns progressively on release.
+  const turning=abs(d.steer)>.35,entry=turning&&v>16&&!d.stun&&(input.drift||braking&&input.gas);
+  if(entry&&(!d.driftSign||d.driftGrip<.1))d.driftSign=signOf(d.steer);
+  const opposite=d.steer*d.driftSign<-.14;
+  if(entry&&!opposite)d.driftTime=.19;else d.driftTime=max(0,d.driftTime-dt);
+  const hold=(input.drift||d.driftTime>0)&&d.driftSign&&v>13&&!opposite&&!d.stun;
+  d.driftGrip=exp(d.driftGrip,hold?1:0,hold?7.7:opposite?11.8:6.3,dt);
+  if(d.driftGrip<.045&&!hold){d.driftSign=0;d.driftGrip=0}
+  const grip=d.driftGrip;
+  let drive=input.gas?(v<0?29:15.8):0;
+  if(input.brake)drive=v>0?(input.gas&&turning?-19.3:-33.8):(input.gas?0:-9.8);
+  if(!input.gas&&!input.brake)drive=-dir*min(ab/dt,4.27);
+  if(d.stun)drive=min(0,drive);
+  const drag=.0031*v*ab+dir*(abs(d.steer)*(.14+.024*ab)+grip*(2.1+.045*ab)+min(14,abs(d.beta)*(9-3*grip)));
+  d.speed=clamp(v+(drive-drag-17.2*q.f[1])*dt,-15,85);
+  // The bank adds cornering force only to a car already turning into it.
+  const assist=max(0,sin(q.bank)*d.steer);
+  const target=d.steer*summerLimit(v)*dir*(1+.37*grip+.26*assist+(braking?.077:0));
+  const counter=opposite||d.steer*d.yawSpeed<-.12;
+  d.yawSpeed=exp(d.yawSpeed,target,counter?14.5:grip>.1?7.8:11.7,dt);
+  // Weight transfer moves the rear out. Front grip responds first and the
+  // remaining slip angle influences the actual line as the tyres hook up.
+  const aim=d.driftSign*grip*(.185+.23*sat(ab/46)+.127*abs(d.steer))+.032*d.steer*sat(ab/30);
+  const old=d.beta;
+  d.beta=exp(old,aim,d.stun?2.1:opposite?10.1:grip>.12?6.4:8.8,dt);
+  d.slip+=dt*(d.yawSpeed+d.yawKick+.103*sin(q.bank))+(old-d.beta)*.22;
+  d.ride=d.driftSign*grip;
+  d.sliding=sat((abs(d.beta)-.036)*2.48)*sat(ab/19)
+ }else{
+  // Steering in flight can trim the car's attitude but cannot redirect
+  // the entire flight path. A sideways landing will scrub off speed.
+  d.beta=clamp(d.beta+(d.yawSpeed*.31+d.steer*.88-d.beta*1.54)*dt,-.83,.83);
+  d.yawSpeed*=Math.exp(-dt*3);d.driftGrip=0;d.driftTime=0;d.ride=0;d.sliding=0
+ }
+ d.tipSpeed+=(-d.tip*58-d.tipSpeed*9.6)*dt;d.tip+=d.tipSpeed*dt;
+ d.rollLift=1.19*abs(sin(d.tip));
+ let ds=cos(d.slip)*d.speed*dt/clamp(1-d.x*q.k*cos(q.bank),.52,2.08);
+ if(q.kind==='gap')ds*=1.003;
+ d.s=clamp(d.s+ds,d.track.start-17,d.track.finish+.5);
+ if(d.s<=d.track.start-17)d.speed=max(0,d.speed);
+ const b=d.track.sample(d.s);
+ let lateral=sin(d.slip)*d.speed;
+ d.x+=lateral*dt;d.spin+=d.speed*dt;
+ d.slip-=b.h-q.h;
+ d.slip=atan2(sin(d.slip),cos(d.slip));
+ d.heading=d.slip+d.beta;
+ return {lateral,b}
+}
+function summerImpact(d,q,b,sideSpeed,dt){
+ // Measure the tyre footprint along the rail, including the rail's movement
+ // into the car at a narrowing. A sideways car occupies much more width.
+ const sg=signOf(d.x)||1,ab=abs(d.speed),extent=1.27*abs(cos(d.heading))+1.55*abs(sin(d.heading))+.24;
+ let wall=edgeWidth(b,sg),dist=wall-extent-abs(d.x);
+ if(d.wallSide!==sg)d.wallLoad=0;
+ d.wallSide=sg;d.wallContact=false;
+ if(dist>.035){
+  d.wallLoad=max(0,d.wallLoad-dt*(dist>.65?1.87:.46));return false
+ }
+ const ds=d.s-q.s,wallChange=wall-edgeWidth(q,sg),slope=wallChange/(ds||1);
+ const closing=max(0,(sideSpeed*sg-wallChange/dt)/Math.hypot(1,slope));
+ const pressure=sat(sg*d.steer),pinned=pressure>.26||closing>1.2||d.wallLoad>.03&&sg*sin(d.heading)>.1;
+ if(!pinned&&dist>=0){d.wallLoad=max(0,d.wallLoad-dt*.85);return false}
+ const first=d.hit<=0;
+ d.wallContact=true;
+ if(dist<0)d.x+=sg*dist;
+ if(first&&ab>3){
+  d.hit=.37;d.kick=sat(.13+closing/12);d.events.push(['hit']);
+  d.tipSpeed-=sg*min(7,.44*closing+.011*ab);
+  d.wallLoad+=min(.46,closing*.025)
+ }
+ if(pinned)d.wallLoad+=dt*sat(ab/13)*(.68+1.5*pressure+.04*closing);
+ else d.wallLoad=max(0,d.wallLoad-dt);
+ // An exposed wheel can climb the rail. A hard oblique hit can vault it in
+ // one go, while steering into it for longer builds up a similar roll moment.
+ if(closing>13.35||ab>8.5&&(d.wallLoad>.73||abs(d.tip)>.91)){
+  const vault=closing>17||ab>37&&closing>10||ab>24&&d.wallLoad>.73;
+  const strength=clamp(max(closing,ab*.31)+d.wallLoad*5.7,10,33);
+  d.tumble={age:0,sg,vault,
+   forward:clamp(ds/dt*.73,-11,40),lateral:sg*(vault?max(7.8,strength*.54):-max(3.9,strength*.31)),
+   up:6.5+strength*.225,roll:-sg*(5.1+strength*.19),yaw:-sg*(1.47+strength*.055),
+   pitch:1.72+strength*.029,bearing:b.h+d.slip,contacts:0};
+  d.rollLift=max(d.rollLift,.08);d.ride=0;d.sliding=0;d.kick=1;
+  d.events.push(['roll',vault?'Over the rail':'Rollover']);return true
+ }
+ if(first&&closing>1.1){
+  // The wall acts on the wheel that hit it. Reflect normal velocity while
+  // preserving the chassis bearing, then let the off-centre impulse turn it.
+  const front=sin(d.heading)*sg>=0;
+  let impulse=(1.11+min(.25,closing*.019))*closing/Math.hypot(1,slope);
+  let forward=cos(d.slip)*d.speed+impulse*slope;
+  let side=sideSpeed-sg*impulse;
+  let angle=atan2(side,forward);
+  if(d.speed<0)angle=atan2(-side,-forward);
+  d.beta=atan2(sin(d.heading-angle),cos(d.heading-angle));d.slip=angle;
+  d.yawKick+=sg*(front?-1:1)*min(3.3,(.056+.013*closing)*closing);
+  d.speed=signOf(d.speed)*min(ab,Math.hypot(forward,side))*clamp(.965-.025*closing,.49,.95);
+  d.stun=closing>7?.14:.043;
+  d.driftGrip*=.42;d.driftTime=0
+ }
+ if(pinned){
+  d.speed*=Math.exp(-dt*(.45+.64*pressure+.096*closing));
+  d.tipSpeed-=sg*dt*(5+43*d.wallLoad)*sat(ab/12)
+ }
+ return false
+}
+function summerTumble(d,dt){
+ let c=d.tumble;
+ if(d.stranded)return;
+ c.age+=dt;d.hit=max(0,d.hit-dt);d.kick*=Math.exp(-9*dt);
+ let q=d.track.sample(d.s);
+ d.s=clamp(d.s+c.forward*dt,d.track.start-18,d.track.finish+15);
+ let b=d.track.sample(d.s);
+ d.x+=c.lateral*dt;
+ d.heading+=c.yaw*dt-(b.h-q.h);d.tip+=c.roll*dt;d.tilt+=c.pitch*dt;
+ c.up-=29*dt;d.rollLift+=c.up*dt;
+ d.spin+=d.speed*dt;d.speed*=Math.exp(-dt*1.24);
+ if(!c.vault){
+  let bottom=.66*abs(cos(d.tip))+1.27*abs(sin(d.tip))+1.78*abs(sin(d.tilt))-.66;
+  if(d.rollLift<bottom&&c.up<0){
+   d.rollLift=bottom;c.up*=-.32;c.roll*=.59;c.pitch*=-.48;c.yaw*=.67;c.forward*=.59;c.lateral*=.65;
+   if(++c.contacts<3){d.events.push(['hit']);d.kick=.55}
+  }
+  if(c.contacts>=2){
+   d.tilt=exp(d.tilt,round(d.tilt/PI)*PI,9,dt);
+   d.tip=exp(d.tip,round(d.tip/PI)*PI,8,dt)
+  }
+ }
+ if(c.age>1.49||d.rollLift< -12){d.speed=0;d.stranded=true;d.events.push(['stranded'])}
 }
 
 // Single-pass, flat-shaded WebGL2 renderer with a separate directional depth pass.
@@ -1389,6 +1568,7 @@ function trackMesh(rd){
 let bg,lot,stageZone=-1,stageDirty=true;
 function sizeCanvas(){
  let dpr=min(devicePixelRatio||1,1.75,2060/innerWidth,1470/innerHeight);
+ if(typeof mode!=='undefined'&&mode==='race'&&selected===0)dpr=min(dpr,1.55,1810/innerWidth,1190/innerHeight);
  let w=round(innerWidth*dpr),h=round(innerHeight*dpr);
  if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;stageDirty=true}
 }
@@ -1408,15 +1588,40 @@ function menuScene(id,t=0){
 
 // Short-lived world-space geometry for skid marks, exhaust, brake lights and sparks.
 const effects=new Mesh().upload();
+let smoke=[],puffShape=null,smokeLast=-1;
+function skidMist(draws,d,car){
+ if(!puffShape){
+  let puff=new Mesh();
+  puff.ring(identity,1,[[-.72,.03],[-.43,.76],[.02,1],[.51,.67],[.71,.02]],7,0xe3e9ec);
+  puffShape=puff.upload()
+ }
+ if(d.sliding>.15&&!d.flight&&!d.tumble&&!d.fall&&d.time-smokeLast>.039){
+  smokeLast=d.time;
+  for(let k of [-1,1]){
+   let p=local(car,k*1.06,.16,-1.56);
+   smoke.push({p,t:d.time,k,amp:d.sliding,wind:plus(mul(car.r,k*(.6+fxRandom())),car.u,1.11+fxRandom()*.68),angle:fxRandom()*6})
+  }
+ }
+ smoke=smoke.filter(o=>d.time-o.t<.53);
+ for(let o of smoke){
+  let t=d.time-o.t,size=(.21+1.06*t)*(.61+.54*o.amp);
+  let a=yaw(axes(plus(o.p,o.wind,t)),o.angle+t*o.k);
+  draws.push([puffShape,axes(a.p,mul(a.r,size),mul(a.u,size*.79),mul(a.f,size*1.32)),.18*o.amp*(1-t/.53),false])
+ }
+}
 let dust=[],skids=[],previousAxle=null,fxDriver=null,fxRandom=seed(761),lastFxPosition=0;
 function addEffects(draws,d,car,dt){
  if(fxDriver!==d||abs(lastFxPosition-d.s)>20){
-  skids=[];dust=[];previousAxle=null;fxDriver=d
+  smoke=[];smokeLast=-1;skids=[];dust=[];previousAxle=null;fxDriver=d
  }
  lastFxPosition=d.s;
  const m=effects;m.a=[];
- const v=d.speed,boost=ease(.12,.78,d.boost),onRoad=!d.flight&&!d.fall;
+ const v=d.speed,boost=ease(.12,.78,d.boost),onRoad=!d.flight&&!d.fall&&!d.tumble;
  let sliding=onRoad&&abs(v)>11&&(abs(d.ride)>.095||abs(d.slip)>.31||d.brake);
+ if(d.track.def.id===0){
+  sliding=onRoad&&d.rollLift<.08&&(d.sliding>.12||abs(d.beta)>.18||d.brake&&v>18);
+  if(d.sliding>.14||smoke.length>0)skidMist(draws,d,car)
+ }
  let axle=shift(car,0,.019,-1.421);
  if(sliding&&previousAxle&&len(sub(axle.p,previousAxle.p))<10)skids.push([previousAxle,axle,d.time]);
  previousAxle=sliding?axle:null;
@@ -1443,7 +1648,7 @@ function addEffects(draws,d,car,dt){
   m.box(car,s*.406,.409,-2.2,.354,.083,.06,0xff2919,3);
   m.box(car,s*.405,.416,-2.236,.274,.031,.026,0xffb295,3)
  }
- if(onRoad&&d.hit>.318&&abs(v)>5){
+ if((onRoad||d.tumble&&d.tumble.age<.095)&&(d.hit>.318||d.wallContact)&&abs(v)>5){
   let s=signOf(d.x)||1;
   for(let i=0;i<6;i++){
    let p=local(car,s*1.176,.31,1.7*fxRandom()-1),vel=add(add(mul(car.f,v*(.54+fxRandom()*.25)),mul(car.r,-s*(1+fxRandom()*4))),mul(car.u,1+fxRandom()*4));
@@ -1467,52 +1672,135 @@ function loadTrack(r){
  if(activeRoad){raceBackground.dispose();trackModel.dispose();terrainModel.dispose()}
  activeRoad=r;raceBackground=makeBackdrop(r.def.zone);trackModel=trackMesh(r);terrainModel=forest(r);
 }
+// Rotate the chassis about its centre of mass. Keep the chase camera upright.
+function bodyPose(r,s,x,heading,height,tilt,tip,lift){
+ if(!tip&&!lift)return poseAt(r,s,x,heading,height,tilt);
+ let center=shift(poseAt(r,s,x,heading,height),0,.66+lift,0);
+ return shift(roll(pitch(center,tilt),tip),0,-.66,0)
+}
+// Interpolate only render attributes. The time trial simulation stays at 120 Hz.
+const blendFields=['s','x','speed','spin','steer','heading','slip','rise','tilt','tip','rollLift','beta','ride','sliding','yawSpeed','kick'];
+function saveFrame(d){
+ let p=d.prevFrame||(d.prevFrame={});
+ for(let k of blendFields)p[k]=d[k]
+}
+function drawnFrame(d,fraction){
+ let prev=d.prevFrame;if(!prev||abs(prev.s-d.s)>3)return d;
+ let view=Object.create(d);
+ for(let k of blendFields){
+  let v=d[k],w=prev[k];
+  if(k==='heading'||k==='slip')v=w+shortArc(v-w);
+  view[k]=lerp(w,v,fraction)
+ }
+ return view
+}
+function shortArc(a){return atan2(sin(a),cos(a))}
+// A critically damped spring for camera orientation. Every target is in world
+// space so a change of surface normal cannot rotate the camera in one frame.
+function settle(c,key,goal,k,dt,maxRate=Infinity){
+ const last=c[key],velocity=key+'Rate',v=c[velocity]||0;
+ let off=last-goal,decay=Math.exp(-k*dt),a=v+k*off;
+ let pos=goal+(off+a*dt)*decay;
+ c[velocity]=clamp((v-k*a*dt)*decay,-maxRate,maxRate);
+ c[key]=last+clamp(pos-last,-maxRate*dt,maxRate*dt);
+ return c[key]
+}
+function summerCamera(d,q,car,dt){
+ let crash=d.tumble,view=cameraMode,inside=view===1&&!crash,far=view===2;
+ let air=d.flight,dist=far?10.55:7.88,height=far?4.85:3.16;
+ let sp=sat(abs(d.speed)/81);
+ let travel=q.h+d.slip;
+ let goal=crash?crash.bearing:travel+(inside?.73:.116)*d.beta+clamp(d.yawSpeed*.061,-.096,.096);
+ let under=d.track.sample(d.s-dist),ahead=d.track.sample(d.s+6+sp*6);
+ // Weight the road behind and ahead to round sharp changes at a crest.
+ let grade=under.grade*.22+q.grade*.49+ahead.grade*.29;
+ if(q.kind==='ramp')grade*=.56;
+ if(air)grade=clamp(d.tilt*.38,-.14,.135);
+ if(crash||d.fall)grade=0;
+ const rollAim=crash||air?0:q.bank*(inside?.8:.38);
+ if(!camState||!camState.summer){
+  camState={summer:true,heading:goal,pitch:grade,lean:rollAim,stretch:0,spread:0,zoom:.611+sp*.102,extra:0,impact:0}
+ }
+ const c=camState;
+ const bearing=settle(c,'heading',c.heading+shortArc(goal-c.heading),inside?28:19.5,dt,crash?1.4:2.42);
+ const pitchNow=settle(c,'pitch',clamp(grade,-.45,.37),17,dt,1.28);
+ const bankNow=settle(c,'lean',rollAim,15,dt,1.23);
+ const drift=settle(c,'stretch',crash?0:d.sliding,9,dt);
+ const spread=settle(c,'spread',crash?1:0,10,dt);
+ const impact=settle(c,'impact',d.kick,16,dt);
+ let zoom=settle(c,'zoom',.611+sp*.102+.03*drift+.04*spread,9,dt);
+ let pivot=local(q,d.x,.037+d.rise+d.rollLift*(crash?.96:.48));
+ let base=roll(pitch(axes(pivot,side(bearing),Y,dir(bearing)),pitchNow),bankNow);
+ let camera;
+ if(inside){
+  camera=pitch(base,.03);camera.p=local(car,0,1.08,.44);zoom+=.05
+ }else{
+  dist+=.7*drift+2.05*spread;
+  height+=.28*drift+1.6*spread+.08*impact;
+  const eye=local(base,0,height,-dist);
+  if(!crash&&!air&&!d.fall){
+   const floorY=local(under,d.x,1.72)[1];
+   eye[1]+=max(0,floorY-eye[1])
+  }
+  const focus=local(base,0,1.03+.12*drift,4.55-spread*1.9);
+  camera=look(eye,focus,base.u)
+ }
+ return {camera,zoom,base}
+}
+
 function chaseView(driver,dt,t,replay=null){
  const r=driver.track,q=r.sample(driver.s),v=driver.speed,sp=sat(v/87),air=driver.flight!=null;
- const car=poseAt(r,driver.s,driver.x,driver.heading,driver.rise,driver.tilt);
- let camBase=axes(add(car.p,[0,0,0]),q.r,q.u,q.f);
- if(air||driver.fall&&q.kind==='gap')camBase=axes(car.p,side(q.h),Y,dir(q.h));
- let lean=driver.heading*.61+driver.steer*.016;
- if(!air)lean+=clamp((r.sample(driver.s+clamp(v*.31,5,17)).h-q.h)*.29,-.16,.16)*cos(q.bank);
- let turnAhead=r.sample(driver.s+10);
- let shake=driver.kick*.078;
- let zoom=.614+.111*sp+.039*ease(.42,1.52,driver.boost);
- let pitchAhead=atan2(dot(turnAhead.f,camBase.u),dot(turnAhead.f,camBase.f));
- let isLoop=q.kind==='V'||turnAhead.kind==='V';
- let idealUp=camBase.u;
- if(!camState)camState={h:lean,extra:0,tilt:0};
- camState.h=exp(camState.h,lean,11,dt);
- camState.extra=exp(camState.extra,clamp(pitchAhead,-.22,.3),13,dt);
- camState.tilt=exp(camState.tilt,air?driver.tilt*.54:0,6,dt);
- let C=yaw(camBase,camState.h),cam;
- if(cameraMode===1){
-  cam=pitch(yaw(camBase,driver.heading),.032+camState.extra*.45+camState.tilt);
-  cam.p=local(car,0,1.075+shake*.5,.486);zoom+=.05
+ const first=r.def.id===0,crash=driver.tumble;
+ const car=bodyPose(r,driver.s,driver.x,driver.heading,driver.rise,driver.tilt,driver.tip,driver.rollLift);
+ let camBase,zoom,cam;
+ if(first){
+  let pose=summerCamera(driver,q,car,dt);
+  cam=pose.camera;zoom=pose.zoom;camBase=pose.base
  }else{
-  let far=cameraMode===2,z=far?10.69:7.695,h=far?4.985:3.128;
-  if(isLoop)h+=.45;
-  let eye=local(C,shake*sin(t*117),h+shake*sin(t*78),-z);
-  let focus=local(C,0,1.09+camState.extra*3.36+camState.tilt*9,4.5);
-  cam=look(eye,focus,idealUp)
+  camBase=axes(add(car.p,[0,0,0]),q.r,q.u,q.f);
+  if(air||driver.fall&&q.kind==='gap')camBase=axes(car.p,side(q.h),Y,dir(q.h));
+  let lean=driver.heading*.61+driver.steer*.016;
+  if(!air&&!crash)lean+=clamp((r.sample(driver.s+clamp(v*.31,5,17)).h-q.h)*.29,-.16,.16)*cos(q.bank);
+  let turnAhead=r.sample(driver.s+10);
+  let shake=driver.kick*.078;
+  zoom=.614+.111*sp+.039*ease(.42,1.52,driver.boost);
+  let pitchAhead=atan2(dot(turnAhead.f,camBase.u),dot(turnAhead.f,camBase.f));
+  let isLoop=q.kind==='V'||turnAhead.kind==='V';
+  let idealUp=camBase.u;
+  if(!camState)camState={h:lean,extra:0,tilt:0};
+  camState.h=exp(camState.h,lean,11,dt);
+  camState.extra=exp(camState.extra,clamp(pitchAhead,-.22,.3),13,dt);
+  camState.tilt=exp(camState.tilt,air?driver.tilt*.54:0,6,dt);
+  let C=yaw(camBase,camState.h);
+  if(cameraMode===1&&!crash){
+   cam=pitch(yaw(camBase,driver.heading),.032+camState.extra*.45+camState.tilt);
+   cam.p=local(car,0,1.075+shake*.5,.486);zoom+=.05
+  }else{
+   let far=cameraMode===2,z=far?10.69:7.695,h=far?4.985:3.128;
+   if(isLoop)h+=.45;
+   let eye=local(C,shake*sin(t*117),h+shake*sin(t*78),-z);
+   let focus=local(C,0,1.09+camState.extra*3.36+camState.tilt*9,4.5);
+   cam=look(eye,focus,idealUp)
+  }
  }
  if(innerWidth/innerHeight<1)zoom*=min(1.37,1.1*innerHeight/innerWidth);
  const draws=[[raceBackground,axes([car.p[0],0,car.p[2]]),1,false],[terrainModel],[trackModel]];
  let renderedCar=roll(car,-driver.steer*.025*sp);
- if(!driver.fall&&cameraMode===1)renderedCar=car;
- draws.push(...carCalls(renderedCar,driver.steer,driver.spin));
+ if(!driver.fall&&cameraMode===1||crash)renderedCar=car;
+ draws.push(...carCalls(renderedCar,first?clamp(driver.steer-driver.ride*1.38,-1,1):driver.steer,driver.spin));
  addEffects(draws,driver,car,dt);
- if(!driver.fall&&q.kind!=='gap'){
+ if(!driver.fall&&!crash?.vault&&q.kind!=='gap'){
   let shadow=poseAt(r,driver.s,driver.x,driver.heading);
-  draws.push([carShade,shadow,.25*(1-sat(driver.rise/16)),false])
+  draws.push([carShade,shadow,.25*(1-sat(driver.rise/16+(driver.rollLift||0)/4)),false])
  }
  if(replay){
   let p=playback(replay,driver.time);
   if(p){
-   let [s,x,hd,y,a,steer]=p,delta=Math.hypot(s-driver.s,x-driver.x);
-   if(delta>1.15&&delta<240&&(s>driver.s-4||abs(x-driver.x)>3.5))draws.push(...carCalls(poseAt(r,s,x,hd,y,a),steer,s,.30*ease(1.15,5.8,delta)))
+   let [s,x,hd,y,a,steer,tip,lift]=p,delta=Math.hypot(s-driver.s,x-driver.x);
+   if(delta>1.15&&delta<240&&(s>driver.s-4||abs(x-driver.x)>3.5))draws.push(...carCalls(bodyPose(r,s,x,hd,y,a,tip,lift),steer,s,.30*ease(1.15,5.8,delta)))
   }
  }
- render(draws,{pose:cam,zoom,haze:.00151,oy:cameraMode===1?0:.02},r.def.zone,plus(car.p,camBase.f,15),50);
+ render(draws,{pose:cam,zoom,haze:.00151,oy:cameraMode===1&&!crash?0:.02},r.def.zone,plus(car.p,camBase.f,15),50);
  stageDirty=true;
 }
 
@@ -1633,7 +1921,8 @@ function engine(d,gas){
  const on=d&&!muted&&mode==='race',v=on?abs(d.speed):0;
  motor.gain.setTargetAtTime(on?.078+(gas?.095:.012)+v*.0004:0,t,.061);
  wind.gain.setTargetAtTime(on?.234*pow(v/88,1.5):0,t,.074);
- tire.gain.setTargetAtTime(on?abs(d.ride)*.19+d.hit*.44+max(0,abs(d.slip)-.22)*.26:0,t,.054);
+ let skid=on?(d.track.def.id===0?d.sliding*.36+(d.wallContact?.14:0):abs(d.ride)*.19+max(0,abs(d.slip)-.22)*.26):0;
+ tire.gain.setTargetAtTime(on?skid+d.hit*.44:0,t,.054);
  if(on){
   let gear=min(5,floor(max(0,v-3)/14));
   tone.frequency.setTargetAtTime(54+(v-gear*10)*4.18+3.2*sin(t*31)+(gas?17:0)+(d.flight?31:0),t,.073)
@@ -1666,8 +1955,9 @@ function read(key,fallback){try{return JSON.parse(localStorage.getItem(prefix+ke
 function write(key,v){try{localStorage.setItem(prefix+key,JSON.stringify(v));return true}catch{return false}}
 const pad=(i,n=2)=>(''+i).padStart(n,'0');
 function timeText(t){let ms=round(t*1000);return pad(floor(ms/60000))+':'+pad(floor(ms/1000)%60)+'.'+pad(ms%1000,3)}
-for(let r of routes)saved[r.def.id]=read('v2best'+r.def.id,null);
-const golds=[23,33,34,70,82,74,77,26,71,111,57,67,44,64,28,80,131];
+const courseVersion=id=>id===0?'3':'2',recordKey=id=>'v'+courseVersion(id)+'best'+id;
+for(let r of routes)saved[r.def.id]=read(recordKey(r.def.id),null);
+const golds=[21,33,34,70,82,74,77,26,71,111,57,67,44,64,28,80,131];
 function medal(index){let record=saved[index];if(!record)return 0;let ratio=record.time/golds[index];return ratio<=1?3:ratio<=1.22?2:1}
 let selected=0,menuZone=-1,mode='menu',lastSelection=[0,7,12],noticeTimeout,toastTimeout;
 function toast(msg){
@@ -1694,6 +1984,7 @@ function selectCourse(id,force=false){
  $('courseTitle').textContent=name;
  let width=$('courseTitle').offsetWidth,limit=innerWidth*(innerWidth/innerHeight<.9?.61:.345);
  $('courseTitle').style.transform='scaleX('+min(1.05,limit/width)+')';
+ if(id===0)difficulty=1;
  const color=['#ffde3a','#ff9954','#ff7276'][difficulty];
  $('facts').innerHTML='<span style="color:'+color+'"><i>'+[0,1,2].map(t=>'<b style="opacity:'+(t>difficulty?.29:1)+'"></b>').join('')+'</i>'+['Hard','Expert','Extreme'][difficulty]+'</span><span>'+icon('pin')+(r.distance/1000).toFixed(2)+' km</span><span>'+icon('gate')+r.cps.length+' CP</span>';
  const challenged=challenge?.id===id;
@@ -1713,7 +2004,7 @@ let padIndex=null,oldButtons=[],fromHelp='menu',challenge=null;
 let linked=new URLSearchParams(location.hash.slice(1)),linkId=Number(linked.get('track'))-1,mark=Number(linked.get('beat'));
 if(Number.isInteger(linkId)&&routes[linkId]){
  selected=linkId;
- if(linked.get('course')==='2'&&Number.isInteger(mark)&&mark>=1000&&mark<3600000)challenge={id:linkId,time:mark/1000}
+ if(linked.get('course')===courseVersion(linkId)&&Number.isInteger(mark)&&mark>=1000&&mark<3600000)challenge={id:linkId,time:mark/1000}
 }
 function goal(){
  return challenge?.id===selected?challenge.time:saved[selected]?.time
@@ -1750,6 +2041,7 @@ function startRace(id=selected){
  selected=id;let r=routes[id];soundFX('start');loadTrack(r);sizeCanvas();run=new Run(r);camState=null;
  setMode('race');$('notice').hidden=true;
  hud.classList.toggle('touch',activeTouch);
+ $('slideKey').hidden=id!==0;$('recover').hidden=true;$('angle').hidden=true;
  $('runTitle').innerHTML=icon('flag')+r.def.name;
  setTarget();showPrompt();
  $('bar').innerHTML='<i></i>'+r.cps.map(s=>'<em style="left:'+100*(s-r.start)/r.distance+'%"></em>').join('');
@@ -1770,6 +2062,7 @@ function nextNote(){
  let note;
  if(turn&&d<clamp(v*1.6,38,120)){
   let side=turn.sg>0?'Right':'Left',limit=min(1.53*turn.radius,sqrt(68*turn.radius+49)-7);
+  if(selected===0)limit=min(1.58*turn.radius,sqrt(61*turn.radius+30.25)-5.5);
   let slow=v>limit+2&&(v*v-limit*limit)/59+14>d;
   let label=turn.wall?'Wall':turn.exposed?'Open edge':turn.angle>2.27?'Hairpin':turn.angle<.8?'Bend':'Turn';
   note={side,d,label:slow?'Brake':label,hot:slow}
@@ -1783,7 +2076,7 @@ function nextNote(){
  }
  if(!note&&run.track.sample(s).kind==='W'&&v<39)note={d:-1,side:'',label:'Accelerate',hot:true};
  let el=$('ahead');
- el.hidden=!note||run.waiting||!run.moving||!!run.flight||!!run.fall||!!run.wreck;
+ el.hidden=!note||!!run.tumble||run.waiting||!run.moving||!!run.flight||!!run.fall||!!run.wreck;
  if(!el.hidden){
   let {side,d,label,hot}=note;
   let key=(side||'')+label;
@@ -1797,6 +2090,17 @@ function nextNote(){
 }
 function updateHud(){
  nextNote();
+ if(selected===0){
+  let a=$('angle'),show=run.sliding>.23&&abs(run.ride)>.13&&!run.tumble&&!run.flight&&!run.fall;
+  a.hidden=!show;
+  if(show)a.textContent='Drift '+round(abs(run.beta)/rad)+'°';
+  let recover=$('recover'),needs=run.tumble&&run.tumble.age>.51;
+  recover.hidden=!needs;
+  if(needs){
+   $('where').textContent=run.cp?'Checkpoint '+run.cp:'Restart';
+   recover.querySelector('kbd').textContent=padIndex!==null?'X':'R'
+  }
+ }
  let pct=sat((run.s-run.track.start)/run.track.distance);
  $('timer').textContent=timeText(run.time);
  $('speed').textContent=round(abs(run.speed)*3.6);
@@ -1812,9 +2116,10 @@ function updateHud(){
 function nextCamera(){
  cameraMode=(cameraMode+1)%3;camState=null;notifyRace(['Chase camera','Cockpit camera','Wide camera'][cameraMode],720);soundFX('tap')
 }
+$('recover').onclick=()=>{if(mode==='race'&&run.tumble)respawn()};
 function respawn(){
  if(!run)return;
- if(!run.moving){startRace();return}
+ if(!run.moving||run.tumble&&!run.cp){startRace();return}
  run.reset();camState=null;soundFX('tap');notifyRace(run.cp?'Checkpoint '+run.cp:'Back to start',770)
 }
 function events(){
@@ -1828,6 +2133,7 @@ function events(){
     let label=diff==null?'':('<b style="color:'+(diff>0?'#ff9679':'#7df9a5')+'">'+(diff>=0?'+':'−')+abs(diff).toFixed(3)+'</b>');
     notifyRace('CP '+data+' &nbsp; '+timeText(run.splits.at(-1))+label,1390);break;
    }
+   case 'roll':notifyRace(data,960);break;
    case 'crash':case 'fall':notifyRace(data,990);break;
   }
  }
@@ -1849,6 +2155,7 @@ function help(){
  setMode('help');
  let controls=[['Accelerate','W','↑'],['Steer','A','D','←','→'],['Brake / reverse','S','↓'],['Drift','Shift'],['Respawn','R'],['Restart track','T'],['Camera','C'],['Pause','Space']];
  let html=controls.map(([name,...buttons])=>'<div class="setting">'+name+'<span>'+buttons.map(k=>'<kbd>'+k+'</kbd>').join(' ')+'</span></div>').join('');
+ if(selected===0)html+='<p class="technique">Steer and hold Shift to slide. Release Shift and steer against the slide to straighten out.</p>';
  dialog('Apex Rush','Controls',html+settingsRows()+action('Done','back',true),true)
 }
 function goBack(){
@@ -1862,8 +2169,8 @@ function finishRace(){
  let before=saved[selected],pb=!before||run.time<before.time,diff=before?run.time-before.time:0;
  if(pb){
   saved[selected]={time:run.time,splits:run.splits,recording:run.time<3600?run.recording:null};
-  if(!write('v2best'+selected,saved[selected])){
-   if(!write('v2best'+selected,{time:run.time,splits:run.splits}))toast('Best time saved for this session')
+  if(!write(recordKey(selected),saved[selected])){
+   if(!write(recordKey(selected),{time:run.time,splits:run.splits}))toast('Best time saved for this session')
   }
  }
  setMode('finish');
@@ -1877,7 +2184,7 @@ function finishRace(){
  dialog(courses[selected].name,subtitle,body);
 }
 async function shareTime(){
- let url=new URL(location.href);url.search='';url.hash='track='+(selected+1)+'&course=2&beat='+round(run.time*1000);
+ let url=new URL(location.href);url.search='';url.hash='track='+(selected+1)+'&course='+courseVersion(selected)+'&beat='+round(run.time*1000);
  try{await navigator.clipboard.writeText(url.href);toast('Challenge link copied')}
  catch{
   let input=$('manualLink')||document.createElement('input');input.id='manualLink';input.readOnly=true;input.value=url.href;input.setAttribute('aria-label','Challenge link');panel.append(input);input.focus();input.select();toast('Copy the selected link')
@@ -1960,6 +2267,7 @@ function readInputs(){
  let down=k=>keys.has(k)||pressed.has(k)||(fingerKeys.size>0&&Array.from(fingerKeys.values()).includes(k));
  let dir=(down('KeyD')||down('ArrowRight')?1:0)-(down('KeyA')||down('ArrowLeft')?1:0);
  let gas=down('ArrowUp')||down('KeyW'),brake=down('ArrowDown')||down('KeyS'),drift=down('ShiftLeft')||down('ShiftRight');
+ if(selected===0&&down('DriftGas'))gas=drift=true;
  if(controller){
   let buttons=controller.buttons.map(b=>b.pressed),press=b=>buttons[b]&&!oldButtons[b];
   if(padIndex!==controller.index){padIndex=controller.index;if(mode==='race')showPrompt()}
@@ -1979,11 +2287,12 @@ function frameLoop(now){
  if(mode==='race'){
   accumulator+=dt;
   while(accumulator>=step&&mode==='race'){
+   if(selected===0)saveFrame(run);
    pressed.clear();run.update(input,step);accumulator-=step;events()
   }
   if(mode==='race'){
    sizeCanvas();updateHud();engine(run,input.gas);
-   chaseView(run,dt,now*.001,ghostOn?saved[selected]?.recording:null)
+   chaseView(selected===0?drawnFrame(run,sat(accumulator/step)):run,dt,now*.001,ghostOn?saved[selected]?.recording:null)
   }
  }else if(mode==='menu'&&!prefersStill.matches&&now-menuTick>38){menuTick=now;menuScene(selected,now*.001)}
  requestAnimationFrame(frameLoop)

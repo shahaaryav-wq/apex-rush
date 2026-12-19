@@ -209,16 +209,26 @@ kbd{display:inline-flex;align-items:center;justify-content:center;font:inherit;f
 @media(max-height:480px){#ahead{font-size:11px}}
 
 #angle{font-weight:950;letter-spacing:.035em;color:var(--sun);font-size:1em;text-shadow:0 .1em .25em #06162f;margin-bottom:.4em}
-#recover{display:flex;position:absolute;left:50%;bottom:16%;transform:translateX(-50%) skewX(-9deg);gap:.7em;align-items:center;justify-content:center;border-radius:.38em;padding:.75em 1.24em;color:var(--ink);background:var(--sun);box-shadow:0 .18em 0 #b98300;font-size:clamp(16px,1.54vw,25px);font-weight:950;white-space:nowrap;text-transform:uppercase}
-#recover:hover{filter:brightness(1.12)}
+#recovery{position:absolute;left:50%;bottom:16%;transform:translateX(-50%) skewX(-9deg);display:flex;gap:.65em;font-size:clamp(16px,1.54vw,25px)}
+#recovery button{display:flex;gap:.7em;align-items:center;justify-content:center;border-radius:.38em;padding:.75em 1.24em;color:var(--ink);background:var(--sun);box-shadow:0 .18em 0 #b98300;font-weight:950;white-space:nowrap;text-transform:uppercase}
+#recovery button:hover{filter:brightness(1.12)}
 #recover kbd{background:var(--ink);color:white}
-#hud.touch #recover{bottom:31%}
-#hud.touch #recover kbd{display:none}
+#recovery #retryTrack{background:var(--navy);box-shadow:0 .18em 0 #031128;color:white}
+#retryTrack kbd{background:white;color:var(--ink)}
+#hud.touch #recovery{bottom:31%}
+#hud.touch #recovery kbd{display:none}
+#hud #recovery:has(#retryTrack:not([hidden])){bottom:6.9%;font-size:clamp(12px,1.42vw,23px)}
+#hud.touch #recovery:not([hidden]):has(#retryTrack:not([hidden]))~#pad{display:none}
+@media(max-width:760px){
+ #hud:not(.touch) #recovery:has(#retryTrack:not([hidden])){bottom:19%}
+ #recovery:has(#retryTrack:not([hidden])) button{padding:.85em .8em;gap:.45em;min-height:42px}
+}
+@media(max-width:460px){#recovery:has(#retryTrack:not([hidden])) svg{display:none}}
 #pad #slideKey{color:var(--sun);border-color:var(--sun)}
 #pad #slideKey.held{color:var(--ink);background:var(--sun)}
 .technique{font-size:clamp(13px,1.68vh,16px);line-height:1.42;margin:.85em auto;color:#ffdf47;font-weight:800}
 @media(max-aspect-ratio:9/10){#pad:has(#slideKey:not([hidden])) button{min-width:16.5vw;width:16.5vw;font-size:clamp(11px,3.1vw,16px)}}
-@media(max-height:520px){#recover{font-size:13px}.technique{font-size:12px}}
+@media(max-height:520px){#recovery{font-size:13px}.technique{font-size:12px}}
 
 </style></head><body>
 <canvas id="world" aria-label="3D racing circuit"></canvas>
@@ -282,7 +292,10 @@ kbd{display:inline-flex;align-items:center;justify-content:center;font:inherit;f
  </div>
  <div id="notice" hidden></div><div id="prompt"></div>
  <div id="runProgress"><div id="bar"><i></i></div><div id="checkpoints"></div></div>
- <button id="recover" hidden><span data-icon="reset"></span><span id="where"></span><kbd>R</kbd></button>
+ <div id="recovery" role="group" aria-label="Crash recovery" hidden>
+  <button id="recover"><span data-icon="reset"></span><span id="where"></span><kbd>R</kbd></button>
+  <button id="retryTrack" hidden><span data-icon="flag"></span>Restart<kbd>T</kbd></button>
+ </div>
  <div id="speedo"><div id="angle" hidden></div><b id="speed">0</b><span>km/h</span><div id="rev"></div></div>
  <div id="pad">
   <div><button data-key="ArrowLeft" aria-label="Steer left" data-icon="left"></button><button data-key="ArrowRight" aria-label="Steer right" data-icon="right"></button></div>
@@ -605,6 +618,7 @@ function maxYaw(v){return min(1.56,abs(v)*.064,68/(abs(v)+14))}
 class Run{
  constructor(road){
   this.track=road;this.time=0;this.cp=0;this.splits=[];this.recording=[];this.done=false;this.moving=false;
+  this.manualRecovery=road.def.id===1;
   this.reset();this.events=[]
  }
  reset(){
@@ -614,9 +628,17 @@ class Run{
   if(usesGripModel(this.track.def.id))initGrip(this);
   this.events=[['reset']]
  }
+ stopAtImpact(){
+  // Stay at the contact point, including on a vertical or inverted surface.
+  this.stranded=true;this.speed=0;this.flight=null;this.boost=0;
+  this.sliding=this.ride=this.yawSpeed=this.kick=this.hit=0;
+  this.wallContact=false;this.brake=true;
+ }
  update(input,dt){
   let r=this.track;
   if(this.done)return;
+  // A manual recovery pauses both the trial clock and its ghost recording.
+  if(this.manualRecovery&&(this.stranded||this.waiting&&!input.gas&&!input.brake))return;
   if(!this.moving&&!input.gas&&!input.brake)return;
   this.moving=true;this.time+=dt;this.brake=input.brake;
   if(this.time>=this.recording.length/15&&this.time<3600)this.recording.push([round(this.s*20),round(this.x*50),round(this.heading*500),round(this.rise*20),round(this.tilt*400),round(this.steer*20),...(usesGripModel(r.def.id)?[round(this.tip*400),round(this.rollLift*50)]:[])]);
@@ -638,11 +660,14 @@ class Run{
   this.steer=exp(this.steer,turn,turn?10.4:15,dt);
   let sideSpeed,b,edge;
   const fall=(why)=>{
-   this.fall=dt;this.flight=null;this.offset=sideSpeed;this.events.push(['fall',why]);
+   this.events.push(['fall',why]);
+   if(this.manualRecovery)return this.stopAtImpact();
+   this.fall=dt;this.flight=null;this.offset=sideSpeed
   };
   const wreck=(why)=>{
-   this.wreck=.59;this.flight=null;this.boost=0;this.speed=0;this.kick=1.4;this.hit=.56;
    this.events.push(['hit'],['crash',why]);
+   if(this.manualRecovery)return this.stopAtImpact();
+   this.wreck=.59;this.flight=null;this.boost=0;this.speed=0;this.kick=1.4;this.hit=.56
   };
   if(usesGripModel(r.def.id)){
    const move=driveWithGrip(this,input,q,dt);
@@ -934,8 +959,14 @@ function railImpact(d,q,b,sideSpeed,dt,sg,wall=edgeWidth(b,sg),previous=edgeWidt
    forward:clamp(ds/dt*.73,-11,40),lateral:sg*(vault?max(7.8,strength*.54):-max(3.9,strength*.31)),
    up:6.5+strength*.225,roll:-sg*(5.1+strength*.19),yaw:-sg*(1.47+strength*.055),
    pitch:1.72+strength*.029,bearing:b.h+d.slip,contacts:0};
+  // Let a hard hit roll the car against the wall without flinging it
+  // underneath the course while the driver chooses how to recover.
+  if(d.manualRecovery&&(b.flat||b.splitLoop)){
+   d.tumble.vault=false;d.tumble.forward=0;d.tumble.lateral=0;
+   d.tumble.up=5;d.tumble.yaw*=.25
+  }
   d.rollLift=max(d.rollLift,.08);d.ride=0;d.sliding=0;d.kick=1;
-  d.events.push(['roll',vault?'Over the rail':'Rollover']);return true
+  d.events.push(['roll',d.tumble.vault?'Over the rail':'Rollover']);return true
  }
  if(first&&closing>1.1){
   // The wall acts on the wheel that hit it. Reflect normal velocity while
@@ -2114,11 +2145,11 @@ function clearObstacles(d,q,eye,pivot){
  return local(q,x+dx,y+dy,z+dz)
 }
 function gripCamera(d,q,car,dt){
- let crash=d.tumble,view=cameraMode,inside=view===1&&!crash&&!d.fall,far=view===2;
+ let crash=d.tumble||d.stranded,view=cameraMode,inside=view===1&&!crash&&!d.fall,far=view===2;
  let air=d.flight,dist=far?10.55:7.88,height=far?4.85:3.16;
  let sp=sat(abs(d.speed)/81);
  let travel=q.h+d.slip;
- let goal=crash?crash.bearing:travel+(inside?.73:.116)*d.beta+clamp(d.yawSpeed*.061,-.096,.096);
+ let goal=crash?(d.tumble?.bearing??travel):travel+(inside?.73:.116)*d.beta+clamp(d.yawSpeed*.061,-.096,.096);
  let under=d.track.sample(d.s-dist),ahead=d.track.sample(d.s+6+sp*6);
  // Follow the slope in the direction the camera is actually looking. During
  // a slide the cross-slope becomes part of the uphill/downhill view.
@@ -2481,7 +2512,8 @@ function startRace(id=selected){
  selected=id;let r=routes[id];soundFX('start');loadTrack(r);sizeCanvas();run=new Run(r);camState=null;
  setMode('race');$('notice').hidden=true;
  hud.classList.toggle('touch',activeTouch);
- $('slideKey').hidden=!usesGripModel(id);$('recover').hidden=true;$('angle').hidden=true;
+ $('slideKey').hidden=!usesGripModel(id);$('recovery').hidden=true;$('angle').hidden=true;
+ $('retryTrack').hidden=!run.manualRecovery;
  $('runTitle').innerHTML=icon('flag')+r.def.name;
  setTarget();showPrompt();
  $('bar').innerHTML='<i></i>'+r.cps.map(s=>'<em style="left:'+100*(s-r.start)/r.distance+'%"></em>').join('');
@@ -2527,7 +2559,7 @@ function nextNote(){
   }
  }
  let el=$('ahead');
- el.hidden=!note||!!run.tumble||run.waiting||!run.moving||!!run.flight||!!run.fall||!!run.wreck;
+ el.hidden=!note||!!run.tumble||run.stranded||run.waiting||!run.moving||!!run.flight||!!run.fall||!!run.wreck;
  if(!el.hidden){
   let {side,d,label,hot}=note;
   let key=(side||'')+label;
@@ -2545,11 +2577,12 @@ function updateHud(){
   let a=$('angle'),show=run.sliding>.23&&abs(run.ride)>.13&&!run.tumble&&!run.flight&&!run.fall;
   a.hidden=!show;
   if(show)a.textContent='Drift '+round(abs(run.beta)/rad)+'°';
-  let recover=$('recover'),needs=run.tumble&&run.tumble.age>.51;
-  recover.hidden=!needs;
+  const needs=run.stranded||run.tumble&&run.tumble.age>.51;
+  $('recovery').hidden=!needs;
   if(needs){
-   $('where').textContent=run.cp?'Checkpoint '+run.cp:'Restart';
-   recover.querySelector('kbd').textContent=padIndex!==null?'X':'R'
+   $('where').textContent=run.cp?'Checkpoint '+run.cp:run.manualRecovery?'Respawn':'Restart';
+   $('recover').querySelector('kbd').textContent=padIndex!==null?'X':'R';
+   $('retryTrack').querySelector('kbd').textContent=padIndex!==null?'Y':'T'
   }
  }
  let pct=sat((run.s-run.track.start)/run.track.distance);
@@ -2567,10 +2600,11 @@ function updateHud(){
 function nextCamera(){
  cameraMode=(cameraMode+1)%3;camState=null;notifyRace(['Chase camera','Cockpit camera','Wide camera'][cameraMode],720);soundFX('tap')
 }
-$('recover').onclick=()=>{if(mode==='race'&&run.tumble)respawn()};
+$('recover').onclick=()=>{if(mode==='race'&&(run.stranded||run.tumble))respawn()};
+$('retryTrack').onclick=()=>{if(mode==='race')startRace()};
 function respawn(){
  if(!run)return;
- if(!run.moving||run.tumble&&!run.cp){startRace();return}
+ if(!run.moving||!run.cp&&(run.manualRecovery||run.tumble)){startRace();return}
  run.reset();camState=null;soundFX('tap');notifyRace(run.cp?'Checkpoint '+run.cp:'Back to start',770)
 }
 function events(){
@@ -2744,7 +2778,7 @@ function frameLoop(now){
    pressed.clear();run.update(input,step);accumulator-=step;events()
   }
   if(mode==='race'){
-   sizeCanvas();updateHud();engine(run,input.gas);
+   sizeCanvas();updateHud();engine(run.manualRecovery&&run.stranded?null:run,input.gas);
    chaseView(usesGripModel(selected)?drawnFrame(run,sat(accumulator/step)):run,dt,now*.001,ghostOn?saved[selected]?.recording:null)
   }
  }else if(mode==='menu'&&!prefersStill.matches&&now-menuTick>38){menuTick=now;menuScene(selected,now*.001)}

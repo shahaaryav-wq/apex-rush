@@ -492,6 +492,8 @@ const routes=courses.map(buildRoute);
 
 // Road-space dynamics. Integrate position, yaw, slip and vertical flight at 120 Hz.
 const step=1/120, signOf=Math.sign;
+// Opt in by course so the same controls, physics and camera always travel together.
+const usesGripModel=id=>id===0||id===16; // Summer 1 and Desert 5 (Sunstrike)
 function curveLoad(q){
  if(q.kind==='W')return 1-.76*sin(q.bank)**2;
  if(q.kind==='bank')return 1-.27*abs(sin(q.bank));
@@ -507,7 +509,7 @@ class Run{
   this.s=this.cp?this.track.cps[this.cp-1]+1:this.track.start;
   this.waiting=this.cp>0;this.speed=0;this.x=0;this.heading=0;this.slip=0;this.steer=0;this.spin=0;
   this.wreck=0;this.slide=0;this.hit=0;this.boost=0;this.flight=null;this.rise=0;this.tilt=0;this.fall=0;this.offset=0;this.stun=0;this.kick=0;this.ride=0;
-  if(this.track.def.id===0)initSummer(this);
+  if(usesGripModel(this.track.def.id))initGrip(this);
   this.events=[['reset']]
  }
  update(input,dt){
@@ -515,8 +517,8 @@ class Run{
   if(this.done)return;
   if(!this.moving&&!input.gas&&!input.brake)return;
   this.moving=true;this.time+=dt;this.brake=input.brake;
-  if(this.time>=this.recording.length/15&&this.time<3600)this.recording.push([round(this.s*20),round(this.x*50),round(this.heading*500),round(this.rise*20),round(this.tilt*400),round(this.steer*20),...(r.def.id===0?[round(this.tip*400),round(this.rollLift*50)]:[])]);
-  if(this.tumble){summerTumble(this,dt);return}
+  if(this.time>=this.recording.length/15&&this.time<3600)this.recording.push([round(this.s*20),round(this.x*50),round(this.heading*500),round(this.rise*20),round(this.tilt*400),round(this.steer*20),...(usesGripModel(r.def.id)?[round(this.tip*400),round(this.rollLift*50)]:[])]);
+  if(this.tumble){updateTumble(this,dt);return}
   if(this.waiting){
    if(!input.gas&&!input.brake)return;
    this.waiting=false;this.speed=input.gas&&!input.brake?(r.def.id===0&&this.cp===3?26:22):0
@@ -536,10 +538,32 @@ class Run{
   const fall=(why)=>{
    this.fall=dt;this.flight=null;this.offset=sideSpeed;this.events.push(['fall',why]);
   };
-  if(r.def.id===0){
-   const move=summerGrip(this,input,q,dt);
+  const wreck=(why)=>{
+   this.wreck=.59;this.flight=null;this.boost=0;this.speed=0;this.kick=1.4;this.hit=.56;
+   this.events.push(['hit'],['crash',why]);
+  };
+  if(usesGripModel(r.def.id)){
+   const move=driveWithGrip(this,input,q,dt);
    sideSpeed=move.lateral;b=move.b;edge=edgeWidth(b,this.x)-1.415;
-   if(!air&&summerImpact(this,q,b,sideSpeed,dt))return
+   if(!air){
+    let sg=signOf(this.x)||1,barrier;
+    // The slalom blocks and divider have solid fronts and scrapeable sides.
+    // Resolve one contact per tick so pressure builds on the correct wheel.
+    for(const h of r.hazards){
+     if(this.s<h.s-1.65||this.s>h.end+1.61)continue;
+     const side=h.sg||signOf(this.x-h.x)||1,wall=-side*h.x-h.w;
+     const overlap=carExtent(this.heading)-side*this.x-wall;
+     if(overlap<-.035)continue;
+     if(overlap>.64){wreck(h.sg?'Missed gate':'Hit divider');return}
+     barrier=wall;sg=-side;break
+    }
+    if(barrier===undefined&&unguarded(b,sg)){
+     this.wallLoad=0;this.wallContact=false;
+     if(abs(this.x)>edge+.96){
+      fall(b.kind==='W'?'Off the wall':b.kind==='N'?'Off the bridge':b.kind==='land'?'Missed landing':'Over the edge');return
+     }
+    }else if(railImpact(this,q,b,sideSpeed,dt,sg,barrier,barrier))return
+   }
   }else{
    let v=this.speed,ab=abs(v),braking=input.brake&&v>1,drift=input.drift&&!air&&v>14;
    if(!air){
@@ -572,10 +596,6 @@ class Run{
    if(this.s<=r.start-17)this.speed=max(0,this.speed);
    this.spin+=v*dt;this.x+=sideSpeed*dt;
    b=r.sample(this.s);edge=edgeWidth(b,this.x)-1.415;
-   const wreck=(why)=>{
-    this.wreck=.59;this.flight=null;this.boost=0;this.speed=0;this.kick=1.4;this.hit=.56;
-    this.events.push(['hit'],['crash',why]);
-   };
    if(!air&&abs(this.x)>edge){
     let sg=signOf(this.x);
     if(unguarded(b,sg)){
@@ -625,7 +645,7 @@ class Run{
    this.x-=jump.g.offset*(progress-jump.progress);jump.progress=progress;
    jump.vy-=jump.g.gravity*dt;jump.y+=jump.vy*dt;
    this.rise=jump.y-b.p[1];this.tilt=atan2(jump.vy,max(28,this.speed))*(input.brake?.31:.77);
-   if(r.def.id===0){
+   if(usesGripModel(r.def.id)){
     let align=ease(0,5,this.s-jump.g.s);
     this.tilt=lerp(Math.atan(jump.g.slope),atan2(jump.vy,max(28,this.speed))*(input.brake?.38:.87),align);
     if(jump.vy<0)this.tilt*=ease(0,2.7,this.rise)
@@ -634,7 +654,7 @@ class Run{
     if(this.rise<-.54){fall('Need more speed');return}
     if(this.rise<=0){
      if(abs(this.x)>edge+.82){fall('Missed landing');return}
-     if(r.def.id===0){
+     if(usesGripModel(r.def.id)){
       let angle=abs(this.beta);
       this.speed*=1-clamp(angle*.58+abs(this.slip)*.28,0,.61);
       this.yawKick+=this.beta*2.35;this.tipSpeed-=this.beta*6;
@@ -667,15 +687,15 @@ function playback(data,time){
  if(a.length===8&&abs(a[0]-b[0])>250)return a.map((n,j)=>n/v[j]);
  return a.map((n,j)=>lerp(n,b[j],f-i)/v[j])
 }
-// Summer 1. Heading is the chassis direction and slip is the direction of travel.
+// Heading is the chassis direction and slip is the direction of travel.
 // Both are relative to the local ribbon, so a change in road bearing must be
 // subtracted from both. No heading recovery towards the track tangent.
-function initSummer(d){
+function initGrip(d){
  d.prevFrame=null;d.beta=0;d.yawSpeed=0;d.yawKick=0;d.driftGrip=0;d.driftSign=0;
  d.tip=0;d.tipSpeed=0;d.wallLoad=0;d.wallSide=0;d.wallContact=false;
  d.tumble=null;d.stranded=false;d.sliding=0;d.rollLift=0
 }
-function summerLimit(v){
+function gripLimit(v){
  return min(1.6,abs(v)*.072,61/(abs(v)+11))
 }
 // Normalized grip changes estimated from PolyTrack's Summer 1 replay graph
@@ -691,7 +711,7 @@ function slideProgress(value,curve,dt){
  const j=floor(t);
  return lerp(curve[j],curve[j+1],t-j)
 }
-function summerGrip(d,input,q,dt){
+function driveWithGrip(d,input,q,dt){
  const v=d.speed,ab=abs(v),dir=signOf(v),braking=input.brake&&v>1,air=!!d.flight;
  d.yawKick=exp(d.yawKick,0,3.65,dt);
  if(!air){
@@ -710,7 +730,9 @@ function summerGrip(d,input,q,dt){
   if(!input.gas&&!input.brake)drive=-dir*min(ab/dt,4.27);
   if(d.stun)drive=min(0,drive);
   const drag=.0031*v*ab+dir*(abs(d.steer)*(.14+.024*ab)+grip*(2.1+.045*ab)+min(14,abs(d.beta)*(9-3*grip)));
+  if(braking||input.drift)d.boost=0;
   let accel=drive-drag-17.2*q.f[1];
+  if(d.boost>.79&&!input.brake&&!d.stun)accel+=44;
   if(hold&&requested){
    // Keep the slide close to entry speed. Bleed excess speed progressively,
    // including on the downhill side of the bank. Lifting off slows it more.
@@ -719,9 +741,10 @@ function summerGrip(d,input,q,dt){
   }else if(grip>.04&&v>0)accel=min(accel,15.8*(1-grip));
   d.speed=clamp(v+accel*dt,-15,85);
   // The bank adds cornering force only to a car already turning into it.
-  const assist=max(0,sin(q.bank)*d.steer);
+  const bank=q.kind==='K'?0:sin(q.bank);
+  const assist=max(0,bank*d.steer);
   const turnGain=(.28+.12*ease(37,60,v))*grip;
-  const target=d.steer*summerLimit(v)*dir*(1+turnGain+.26*assist+(braking&&!hold?.077:0));
+  const target=d.steer*gripLimit(v)*dir*(1+turnGain+.26*assist+(braking&&!hold?.077:0));
   const counter=opposite||d.steer*d.yawSpeed<-.12;
   d.yawSpeed=exp(d.yawSpeed,target,counter?14.5:grip>.1?9.8:11.7,dt);
   // Weight transfer moves the rear out. Front grip responds first and the
@@ -732,12 +755,13 @@ function summerGrip(d,input,q,dt){
   const old=d.beta;
   const response=d.stun?2.1:!grip?8.8:hold?9.2:opposite?23:18;
   d.beta=exp(old,aim,response,dt);
-  d.slip+=dt*(d.yawSpeed+d.yawKick+.103*sin(q.bank))+(old-d.beta)*(.22-.06*grip);
+  d.slip+=dt*(d.yawSpeed+d.yawKick+(q.kind==='W'?0:.103*bank))+(old-d.beta)*(.22-.06*grip);
   d.ride=d.driftSign*grip;
   d.sliding=sat((abs(d.beta)-.036)*(2.48+3.02*grip))*sat(ab/19)
  }else{
-  // Steering in flight can trim the car's attitude but cannot redirect
-  // the entire flight path. A sideways landing will scrub off speed.
+  // The narrow offset landings allow a small midair correction. Only the
+  // steering input can change the line, and a sideways landing costs speed.
+  if(d.flight.g.offset)d.slip+=d.steer*.128*dt;
   d.beta=clamp(d.beta+(d.yawSpeed*.31+d.steer*.88-d.beta*1.54)*dt,-.83,.83);
   d.yawSpeed*=Math.exp(-dt*3);d.driftGrip=0;d.driftSign=0;d.ride=0;d.sliding=0
  }
@@ -745,7 +769,10 @@ function summerGrip(d,input,q,dt){
  d.rollLift=1.19*abs(sin(d.tip));
  // A lane on the tilted hairpin changes length as both pitch and banking vary.
  // Measure travel on the actual 3D ribbon, including the lateral displacement.
- const forward=cos(d.slip)*d.speed*dt,lateral=sin(d.slip)*d.speed;
+ // Keep the wall ride's speed-dependent pull towards the upper or lower lip.
+ const gravity=q.kind==='W'?6.85*sin(q.bank)*clamp(1-(d.speed/55)**2,-.57,1):0;
+ d.slide=exp(d.slide,gravity,4.4,dt);
+ const forward=cos(d.slip)*d.speed*dt,lateral=sin(d.slip)*d.speed+d.slide;
  let ds=forward/clamp(1-d.x*q.k*cos(q.bank),.52,2.08);
  if(!air&&abs(ds)>.00001&&abs(d.x)>.01){
   const x=d.x+.5*lateral*dt,from=local(q,x);
@@ -761,27 +788,29 @@ function summerGrip(d,input,q,dt){
  if(d.s<=d.track.start-17)d.speed=max(0,d.speed);
  const b=d.track.sample(d.s);
  d.x+=lateral*dt;d.spin+=d.speed*dt;
- d.slip-=b.h-q.h;
+ // On a wall the horizontal bend is mostly normal to the tyres. Only its
+ // projection onto the driving surface changes the direction in the lane.
+ d.slip-=(b.h-q.h)*(q.kind==='W'?cos(q.bank):1);
  d.slip=atan2(sin(d.slip),cos(d.slip));
  d.heading=d.slip+d.beta;
  return {lateral,b}
 }
-function summerImpact(d,q,b,sideSpeed,dt){
+function carExtent(heading){return 1.27*abs(cos(heading))+1.55*abs(sin(heading))+.24}
+function railImpact(d,q,b,sideSpeed,dt,sg,wall=edgeWidth(b,sg),previous=edgeWidth(q,sg)){
  // Measure the tyre footprint along the rail, including the rail's movement
  // into the car at a narrowing. A sideways car occupies much more width.
- const sg=signOf(d.x)||1,ab=abs(d.speed),extent=1.27*abs(cos(d.heading))+1.55*abs(sin(d.heading))+.24;
- let wall=edgeWidth(b,sg),dist=wall-extent-abs(d.x);
+ const ab=abs(d.speed),dist=wall-carExtent(d.heading)-d.x*sg;
  if(d.wallSide!==sg)d.wallLoad=0;
  d.wallSide=sg;d.wallContact=false;
  if(dist>.035){
   d.wallLoad=max(0,d.wallLoad-dt*(dist>.65?1.87:.46));return false
  }
- const ds=d.s-q.s,wallChange=wall-edgeWidth(q,sg),slope=wallChange/(ds||1);
+ const ds=d.s-q.s,wallChange=wall-previous,slope=wallChange/(ds||1);
  const closing=max(0,(sideSpeed*sg-wallChange/dt)/Math.hypot(1,slope));
  const pressure=sat(sg*d.steer),pinned=pressure>.26||closing>1.2||d.wallLoad>.03&&sg*sin(d.heading)>.1;
  if(!pinned&&dist>=0){d.wallLoad=max(0,d.wallLoad-dt*.85);return false}
  const first=d.hit<=0;
- d.wallContact=true;
+ d.wallContact=true;d.boost=0;
  if(dist<0)d.x+=sg*dist;
  if(first&&ab>3){
   d.hit=.37;d.kick=sat(.13+closing/12);d.events.push(['hit']);
@@ -823,7 +852,7 @@ function summerImpact(d,q,b,sideSpeed,dt){
  }
  return false
 }
-function summerTumble(d,dt){
+function updateTumble(d,dt){
  let c=d.tumble;
  if(d.stranded)return;
  c.age+=dt;d.hit=max(0,d.hit-dt);d.kick*=Math.exp(-9*dt);
@@ -1613,7 +1642,7 @@ function trackMesh(rd){
 let bg,lot,stageZone=-1,stageDirty=true;
 function sizeCanvas(){
  let dpr=min(devicePixelRatio||1,1.75,2060/innerWidth,1470/innerHeight);
- if(typeof mode!=='undefined'&&mode==='race'&&selected===0)dpr=min(dpr,1.55,1810/innerWidth,1190/innerHeight);
+ if(typeof mode!=='undefined'&&mode==='race'&&usesGripModel(selected))dpr=min(dpr,1.55,1810/innerWidth,1190/innerHeight);
  let w=round(innerWidth*dpr),h=round(innerHeight*dpr);
  if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;stageDirty=true}
 }
@@ -1665,7 +1694,7 @@ function addEffects(draws,d,car,dt){
  const m=effects;m.a=[];
  const v=d.speed,boost=ease(.12,.78,d.boost),onRoad=!d.flight&&!d.fall&&!d.tumble;
  let sliding=onRoad&&abs(v)>11&&(abs(d.ride)>.095||abs(d.slip)>.31||d.brake);
- if(d.track.def.id===0){
+ if(usesGripModel(d.track.def.id)){
   sliding=onRoad&&d.rollLift<.08&&(d.sliding>.12||abs(d.beta)>.18||d.brake&&v>18);
   if(d.sliding>.14||smoke.length>0)skidMist(draws,d,car)
  }
@@ -1696,7 +1725,7 @@ function addEffects(draws,d,car,dt){
   m.box(car,s*.405,.416,-2.236,.274,.031,.026,0xffb295,3)
  }
  if((onRoad||d.tumble&&d.tumble.age<.095)&&(d.hit>.318||d.wallContact)&&abs(v)>5){
-  let s=signOf(d.x)||1;
+  let s=d.wallContact?d.wallSide:signOf(d.x)||1;
   for(let i=0;i<6;i++){
    let p=local(car,s*1.176,.31,1.7*fxRandom()-1),vel=add(add(mul(car.f,v*(.54+fxRandom()*.25)),mul(car.r,-s*(1+fxRandom()*4))),mul(car.u,1+fxRandom()*4));
    dust.push({p,vel,life:.073+fxRandom()*.195,c:[0xff8a0b,gold,white][i%3]})
@@ -1755,10 +1784,18 @@ function settle(c,key,goal,k,dt,maxRate=Infinity){
  c[key]=last+clamp(pos-last,-maxRate*dt,maxRate*dt);
  return c[key]
 }
-// Only Summer 1 uses this deck. Keep the same diagonal as Mesh.quad, including
-// the asymmetric apron, and leave the jump open above the low straight.
-function cameraDeck(track){
+// Match the rendered triangles, including the asymmetric apron and open gaps.
+// In a loop, "up" turns with the car. Work in the local road frame and only
+// project the nearby strip so the opposite half of the loop stays separate.
+function toFrame(frame,p){
+ const v=sub(p,frame.p);
+ return [dot(v,frame.r),dot(v,frame.u),dot(v,frame.f)]
+}
+function cameraDeck(track,frame){
  const faces=[];
+ const first=frame?track.idx(frame.s-23)+1:1;
+ const last=frame?track.idx(frame.s+23)+2:track.points.length;
+ const point=(a,x)=>frame?toFrame(frame,local(a,x)):local(a,x);
  function triangle(a,b,c,s){
   const u=sub(b,a),v=sub(c,a),det=u[0]*v[2]-u[2]*v[0];
   if(abs(det)<1e-7)return;
@@ -1766,16 +1803,17 @@ function cameraDeck(track){
    minZ:min(a[2],b[2],c[2]),maxZ:max(a[2],b[2],c[2]),
    ux:v[2]/det,uz:-v[0]/det,vx:-u[2]/det,vz:u[0]/det,uy:u[1],vy:v[1]})
  }
- for(let i=1;i<track.points.length;i++){
+ for(let i=first;i<min(last,track.points.length);i++){
   const a=track.points[i-1],b=track.points[i];
   if(b.kind==='gap')continue;
-  const mid=local(a,0),next=local(b,0);
+  const mid=point(a,0),next=point(b,0);
   for(let sg of [-1,1]){
-   const outer=local(a,sg*edgeWidth(a,sg)),end=local(b,sg*edgeWidth(b,sg));
+   const outer=point(a,sg*edgeWidth(a,sg)),end=point(b,sg*edgeWidth(b,sg));
    if(sg<0){triangle(outer,mid,next,a.s);triangle(outer,next,end,a.s)}
    else{triangle(mid,outer,end,a.s);triangle(mid,end,next,a.s)}
    // Include the overhang of the raised rail on a tilted edge.
-   const lip=plus(outer,a.r,sg*1.18),tail=plus(end,b.r,sg*1.18);
+   const lip=frame?point(a,sg*(edgeWidth(a,sg)+1.18)):plus(outer,a.r,sg*1.18);
+   const tail=frame?point(b,sg*(edgeWidth(b,sg)+1.18)):plus(end,b.r,sg*1.18);
    triangle(outer,lip,tail,a.s);triangle(outer,tail,end,a.s)
   }
  }
@@ -1784,8 +1822,9 @@ function cameraDeck(track){
 // Clip the whole car-to-eye segment against each nearby triangle in XZ. The
 // height difference is linear inside a triangle, so checking its two endpoints
 // also catches a bank between the car and an eye hanging beyond the guardrail.
-function cameraClearance(d,origin,eye,inside){
- const track=d.track,faces=track.cameraFaces||(track.cameraFaces=cameraDeck(track));
+function cameraClearance(d,origin,eye,inside,frame){
+ const track=d.track,faces=frame?cameraDeck(track,frame):track.cameraFaces||(track.cameraFaces=cameraDeck(track));
+ if(frame){origin=toFrame(frame,origin);eye=toFrame(frame,eye)}
  const left=min(origin[0],eye[0]),right=max(origin[0],eye[0]);
  const back=min(origin[2],eye[2]),front=max(origin[2],eye[2]);
  const dx=eye[0]-origin[0],dz=eye[2]-origin[2],dy=eye[1]-origin[1];
@@ -1814,7 +1853,46 @@ function cameraClearance(d,origin,eye,inside){
  }
  return lift
 }
-function summerCamera(d,q,car,dt){
+// Blend the track rotation across transitions without wrapping a full turn
+// through zero. The steering springs act inside this rotating frame.
+const rotatesView=a=>a.kind==='W'||a.kind==='V'||a.kind==='K';
+function stuntFrame(q,under,ahead){
+ const loop=a=>a.kind==='V'?a.grade:0;
+ const twist=a=>a.kind==='W'||a.kind==='K'?a.bank:0;
+ function blend(angle){
+  const center=angle(q);
+  return center+.18*shortArc(angle(under)-center)+.18*shortArc(angle(ahead)-center)
+ }
+ let frame=roll(pitch(axes(q.p,side(q.h),Y,dir(q.h)),blend(loop)),blend(twist));
+ frame.s=q.s;return frame
+}
+// Tunnel sides and lane dividers occupy the space behind a sliding car.
+// Swing the boom into the free lane and keep the car centred as it moves.
+function clearObstacles(d,q,eye,pivot){
+ const {tunnels,hazards}=d.track,s=d.s;
+ let [x,y,z]=toFrame(q,eye),dx=0,dy=0,dz=0;
+ for(const [start,end] of tunnels){
+  if(s<start-22||s>end+22)continue;
+  const w=q.width-.96,t=ease(start-22,start-13,s)*ease(end+22,end+13,s);
+  dx=(clamp(x,-w,w)-x)*t;dy=min(0,4.86-y)*t
+ }
+ for(const h of hazards){
+  if(s<h.s-17||s>h.end+19)continue;
+  const sg=h.sg||signOf(d.x-h.x)||1;
+  const wall=h.x+sg*(h.w+.45);
+  const room=sg*(d.x-wall);
+  const t=ease(h.s-16,h.s-1,s)*ease(h.end+19,h.end+12,s);
+  dx=sg*max(0,sg*(wall-x))*t*ease(-.6,.1,room);
+  // Once the driver has crossed back behind a gate, keep the lens on
+  // the same side of its rear face until the boom can extend again.
+  if(s>h.end&&z<0)dz=max(0,h.end+.3-s-z)*ease(.2,-.02,room)
+ }
+ if(!dx&&!dy&&!dz)return eye;
+ const off=toFrame(q,pivot),reach=Math.hypot(x-off[0],z-off[2]);
+ if(dx&&z<0)z=-sqrt(max(0,reach**2-(x+dx-off[0])**2));
+ return local(q,x+dx,y+dy,z+dz)
+}
+function gripCamera(d,q,car,dt){
  let crash=d.tumble,view=cameraMode,inside=view===1&&!crash&&!d.fall,far=view===2;
  let air=d.flight,dist=far?10.55:7.88,height=far?4.85:3.16;
  let sp=sat(abs(d.speed)/81);
@@ -1824,14 +1902,17 @@ function summerCamera(d,q,car,dt){
  // Follow the slope in the direction the camera is actually looking. During
  // a slide the cross-slope becomes part of the uphill/downhill view.
  const forward=dir(goal),right=side(goal);
- const gradeAt=a=>atan2(-dot(a.u,forward),a.u[1]);
+ const frame=d.track.loops.length?stuntFrame(q,under,ahead):null;
+ const up=frame?frame.u:Y;
+ const gradeAt=a=>rotatesView(a)?0:atan2(-dot(a.u,forward),a.u[1]);
  let grade=gradeAt(under)*.22+gradeAt(q)*.49+gradeAt(ahead)*.29;
+ if(q.kind==='V'&&ahead.kind==='V')grade=inside?.18:.065;
  if(q.kind==='ramp')grade*=.56;
  if(air)grade=clamp(d.tilt*.38,-.14,.135);
  if(crash||d.fall)grade=0;
- const rollAim=crash||air||d.fall?0:atan2(dot(q.u,right),q.u[1])*(inside?.8:.38);
- if(!camState||!camState.summer){
-  camState={summer:true,heading:goal,pitch:grade,lean:rollAim,stretch:0,spread:0,zoom:.611+sp*.102,lift:0,impact:0}
+ const rollAim=crash||air||d.fall||rotatesView(q)?0:atan2(dot(q.u,right),q.u[1])*(inside?.8:.38);
+ if(!camState||!camState.grip){
+  camState={grip:true,heading:goal,pitch:grade,lean:rollAim,stretch:0,spread:0,zoom:.611+sp*.102,lift:0,impact:0}
  }
  const c=camState;
  const bearing=settle(c,'heading',c.heading+shortArc(goal-c.heading),inside?28:19.5,dt,crash?1.4:2.42);
@@ -1840,28 +1921,32 @@ function summerCamera(d,q,car,dt){
  const drift=settle(c,'stretch',crash?0:d.sliding,9,dt);
  const spread=settle(c,'spread',crash?1:0,10,dt);
  const impact=settle(c,'impact',d.kick,16,dt);
- let zoom=settle(c,'zoom',.611+sp*.102+.04*spread,9,dt);
+ let zoom=settle(c,'zoom',.611+sp*.102+.04*spread+.039*ease(.42,1.52,d.boost),9,dt);
  const lift=d.rise+d.rollLift*(crash?.96:.48);
  let pivot=local(q,d.x,.037+max(0,lift));
  // If the car clears the rail, stop lowering the boom at the lip rather
  // than following the imaginary continuation of a bank underneath the road.
- const edgeDrop=max(0,(clamp(d.x,-q.outer,q.width)-d.x)*q.r[1]);
+ const edgeDrop=rotatesView(q)?0:max(0,(clamp(d.x,-q.outer,q.width)-d.x)*q.r[1]);
  pivot[1]+=edgeDrop;
- let base=roll(pitch(axes(pivot,side(bearing),Y,dir(bearing)),pitchNow),bankNow);
+ const aligned=frame?yaw(axes(pivot,frame.r,frame.u,frame.f),bearing-q.h):axes(pivot,side(bearing),Y,dir(bearing));
+ let base=roll(pitch(aligned,pitchNow),bankNow);
  const sight=plus(pivot,q.u,.75);
  let camera;
  if(inside){
   // Keep the lens just above the aeroscreen, clear of its centre support.
   camera=pitch(base,-.041);camera.p=local(car,0,1.24,.34);zoom+=.05;
-  camera.p[1]+=cameraClearance(d,sight,camera.p,true)
+  camera.p=plus(camera.p,up,cameraClearance(d,sight,camera.p,true,frame))
  }else{
   dist+=2.05*spread;
   height+=.12*drift+1.6*spread+.08*impact;
-  const eye=local(base,0,height,-dist);
-  const needed=cameraClearance(d,sight,eye,false);
-  c.lift=max(needed,exp(c.lift,needed,9,dt));eye[1]+=c.lift;
-  const focus=local(base,0,1.03+.12*drift,4.55-spread*1.9);
-  focus[1]+=max(-10,min(0,lift)-edgeDrop);
+  const ideal=local(base,0,height,-dist);
+  let eye=frame?clearObstacles(d,q,ideal,pivot):ideal;
+  const shift=frame?sub(eye,ideal):O;
+  const needed=cameraClearance(d,sight,eye,false,frame);
+  c.lift=max(needed,exp(c.lift,needed,9,dt));eye=plus(eye,up,c.lift);
+  const lookAhead=4.55-spread*1.9;
+  let focus=plus(local(base,0,1.03+.12*drift,lookAhead),up,max(-10,min(0,lift)-edgeDrop));
+  if(frame)focus=plus(focus,shift,-lookAhead/dist);
   camera=look(eye,focus,base.u)
  }
  return {camera,zoom,base}
@@ -1869,11 +1954,11 @@ function summerCamera(d,q,car,dt){
 
 function chaseView(driver,dt,t,replay=null){
  const r=driver.track,q=r.sample(driver.s),v=driver.speed,sp=sat(v/87),air=driver.flight!=null;
- const first=r.def.id===0,crash=driver.tumble;
+ const gripModel=usesGripModel(r.def.id),crash=driver.tumble;
  const car=bodyPose(r,driver.s,driver.x,driver.heading,driver.rise,driver.tilt,driver.tip,driver.rollLift);
  let camBase,zoom,cam;
- if(first){
-  let pose=summerCamera(driver,q,car,dt);
+ if(gripModel){
+  let pose=gripCamera(driver,q,car,dt);
   cam=pose.camera;zoom=pose.zoom;camBase=pose.base
  }else{
   camBase=axes(add(car.p,[0,0,0]),q.r,q.u,q.f);
@@ -1906,7 +1991,7 @@ function chaseView(driver,dt,t,replay=null){
  const draws=[[raceBackground,axes([car.p[0],0,car.p[2]]),1,false],[terrainModel],[trackModel]];
  let renderedCar=roll(car,-driver.steer*.025*sp);
  if(!driver.fall&&cameraMode===1||crash)renderedCar=car;
- draws.push(...carCalls(renderedCar,first?clamp(driver.steer-driver.ride*1.38,-1,1):driver.steer,driver.spin));
+ draws.push(...carCalls(renderedCar,gripModel?clamp(driver.steer-driver.ride*1.38,-1,1):driver.steer,driver.spin));
  addEffects(draws,driver,car,dt);
  if(!driver.fall&&!crash?.vault&&q.kind!=='gap'){
   let shadow=poseAt(r,driver.s,driver.x,driver.heading);
@@ -2040,7 +2125,7 @@ function engine(d,gas){
  const on=d&&!muted&&mode==='race',v=on?abs(d.speed):0;
  motor.gain.setTargetAtTime(on?.078+(gas?.095:.012)+v*.0004:0,t,.061);
  wind.gain.setTargetAtTime(on?.234*pow(v/88,1.5):0,t,.074);
- let skid=on?(d.track.def.id===0?d.sliding*.36+(d.wallContact?.14:0):abs(d.ride)*.19+max(0,abs(d.slip)-.22)*.26):0;
+ let skid=on?(usesGripModel(d.track.def.id)?d.sliding*.36+(d.wallContact?.14:0):abs(d.ride)*.19+max(0,abs(d.slip)-.22)*.26):0;
  tire.gain.setTargetAtTime(on?skid+d.hit*.44:0,t,.054);
  if(on){
   let gear=min(5,floor(max(0,v-3)/14));
@@ -2160,7 +2245,7 @@ function startRace(id=selected){
  selected=id;let r=routes[id];soundFX('start');loadTrack(r);sizeCanvas();run=new Run(r);camState=null;
  setMode('race');$('notice').hidden=true;
  hud.classList.toggle('touch',activeTouch);
- $('slideKey').hidden=id!==0;$('recover').hidden=true;$('angle').hidden=true;
+ $('slideKey').hidden=!usesGripModel(id);$('recover').hidden=true;$('angle').hidden=true;
  $('runTitle').innerHTML=icon('flag')+r.def.name;
  setTarget();showPrompt();
  $('bar').innerHTML='<i></i>'+r.cps.map(s=>'<em style="left:'+100*(s-r.start)/r.distance+'%"></em>').join('');
@@ -2181,7 +2266,7 @@ function nextNote(){
  let note;
  if(turn&&d<clamp(v*1.6,38,120)){
   let side=turn.sg>0?'Right':'Left',limit=min(1.53*turn.radius,sqrt(68*turn.radius+49)-7);
-  if(selected===0)limit=min(1.58*turn.radius,sqrt(61*turn.radius+30.25)-5.5);
+  if(usesGripModel(selected))limit=min(1.58*turn.radius,sqrt(61*turn.radius+30.25)-5.5);
   let slow=v>limit+2&&(v*v-limit*limit)/59+14>d;
   let label=turn.wall?'Wall':turn.exposed?'Open edge':turn.angle>2.27?'Hairpin':turn.angle<.8?'Bend':'Turn';
   note={side,d,label:slow?'Brake':label,hot:slow}
@@ -2209,7 +2294,7 @@ function nextNote(){
 }
 function updateHud(){
  nextNote();
- if(selected===0){
+ if(usesGripModel(selected)){
   let a=$('angle'),show=run.sliding>.23&&abs(run.ride)>.13&&!run.tumble&&!run.flight&&!run.fall;
   a.hidden=!show;
   if(show)a.textContent='Drift '+round(abs(run.beta)/rad)+'°';
@@ -2272,10 +2357,10 @@ function settingsRows(){
 function help(){
  if(mode!=='help')fromHelp=mode;
  setMode('help');
- const driftRow=selected===0?['Drift while turning','S','↓']:['Drift','Shift'];
+ const driftRow=usesGripModel(selected)?['Drift while turning','S','↓']:['Drift','Shift'];
  let controls=[['Accelerate','W','↑'],['Steer','A','D','←','→'],['Brake / reverse','S','↓'],driftRow,['Respawn','R'],['Restart track','T'],['Camera','C'],['Pause','Space']];
  let html=controls.map(([name,...buttons])=>'<div class="setting">'+name+'<span>'+buttons.map(k=>'<kbd>'+k+'</kbd>').join(' ')+'</span></div>').join('');
- if(selected===0)html+='<p class="technique">Steer and hold S or ↓ to drift. Stay on the gas to carry speed. Release the brake and countersteer to straighten out.</p>';
+ if(usesGripModel(selected))html+='<p class="technique">Steer and hold S or ↓ to drift. Stay on the gas to carry speed. Release the brake and countersteer to straighten out.</p>';
  dialog('Apex Rush','Controls',html+settingsRows()+action('Done','back',true),true)
 }
 function goBack(){
@@ -2386,8 +2471,8 @@ function readInputs(){
  try{controller=navigator.getGamepads&&Array.from(navigator.getGamepads()).find(p=>p?.mapping==='standard')}catch{}
  let down=k=>keys.has(k)||pressed.has(k)||(fingerKeys.size>0&&Array.from(fingerKeys.values()).includes(k));
  let dir=(down('KeyD')||down('ArrowRight')?1:0)-(down('KeyA')||down('ArrowLeft')?1:0);
- let gas=down('ArrowUp')||down('KeyW'),brake=down('ArrowDown')||down('KeyS'),drift=selected!==0&&(down('ShiftLeft')||down('ShiftRight'));
- if(selected===0&&down('DriftGas'))gas=drift=true;
+ let gas=down('ArrowUp')||down('KeyW'),brake=down('ArrowDown')||down('KeyS'),drift=!usesGripModel(selected)&&(down('ShiftLeft')||down('ShiftRight'));
+ if(usesGripModel(selected)&&down('DriftGas'))gas=drift=true;
  if(controller){
   let buttons=controller.buttons.map(b=>b.pressed),press=b=>buttons[b]&&!oldButtons[b];
   if(padIndex!==controller.index){padIndex=controller.index;if(mode==='race')showPrompt()}
@@ -2407,12 +2492,12 @@ function frameLoop(now){
  if(mode==='race'){
   accumulator+=dt;
   while(accumulator>=step&&mode==='race'){
-   if(selected===0)saveFrame(run);
+   if(usesGripModel(selected))saveFrame(run);
    pressed.clear();run.update(input,step);accumulator-=step;events()
   }
   if(mode==='race'){
    sizeCanvas();updateHud();engine(run,input.gas);
-   chaseView(selected===0?drawnFrame(run,sat(accumulator/step)):run,dt,now*.001,ghostOn?saved[selected]?.recording:null)
+   chaseView(usesGripModel(selected)?drawnFrame(run,sat(accumulator/step)):run,dt,now*.001,ghostOn?saved[selected]?.recording:null)
   }
  }else if(mode==='menu'&&!prefersStill.matches&&now-menuTick>38){menuTick=now;menuScene(selected,now*.001)}
  requestAnimationFrame(frameLoop)

@@ -334,8 +334,7 @@ const courses=[
  ['Summer 2',0,1,'split loop'],
  ['Summer 3',0,1,'twin wall'],
  ['Summer 4',0,2,'summit jump'],
- ['Wall Rider',0,2,
-  'S63 L74:52 S46 C S64 W-173:67:78 S50 R60:44 L76:39 S26 C S39 B W201:66:88 S40 F121 S36 L67:51 C S56 W142:63:83 S16 W-150:60:85 S46 C S27 R149:32 S45 L62:48 U108:32 S20 C S47 B W196:74:90 S43 L89:43 S16 C D111:31 W-164:59:84 S40 R95:54 S46 C S52 B V29 S45 W153:63:87 S39 C S46 W-193:55:89 S43 R78:42 S57'],
+ ['Summer 5',0,2,'high window'],
  ['Corkscrew',0,2,
   'S58 L80:40 S37 B V29 S28 C S50 H352:44:36 S40 R124:42 S23 C T78 L63:46 S45 B J66:2.8:4.5 S49 C S28 W-159:55:84 S35 D100:32 R87:46 C S47 B K182 S36 L126:32 S33 C S43 H-326:41:36 S24 E91:49 S34 C S47 B V-30 S53 D116:35 S31 C S37 R120:39 L89:43 S19 B W150:67:85 S60'],
  ['Afterburn',0,2,
@@ -436,7 +435,78 @@ function trenchGeometry(){
  }
  return {spans,panels,sides,width}
 }
+// Summer 5 uses two developed surfaces. Along the first, z is measured
+// up the inclined apron. On the return it runs right around the quarter pipe.
+function fifthBank(x,z){
+ const G=summerTile,l=z-70,a=clamp(l/bankRadius,0,bankAngle);
+ const height=1+bankRadius*(1-cos(a))+max(0,l-bankLength)*sin(a);
+ const reach=70+min(0,l)+bankRadius*sin(a)+max(0,l-bankLength)*cos(a);
+ return axes([x*G,16+height*G,reach*G],X,[0,cos(a),-sin(a)],[0,sin(a),cos(a)])
+}
+function fifthWall(x,z){
+ const G=summerTile,stepUp=ease(78,74,x);
+ // The two floors are one unit apart. Offset the bend so the vertical
+ // face at the high opening is continuous from both approaches.
+ const d=z-114-stepUp*ease(108,115,z),a=clamp(d/4,0,PI/2);
+ const height=stepUp+4*(1-cos(a))+max(0,d-TAU);
+ return axes([x*G,16+height*G,(114+min(d,0)+4*sin(a))*G],X,[0,cos(a),-sin(a)],[0,sin(a),cos(a)])
+}
+function fifthPose(q,x){
+ const pos=q.kind==='slope5'?fifthBank:fifthWall;
+ return yaw(pos((q.flat[0]+x*cos(q.h))/summerTile,(q.flat[2]-x*sin(q.h))/summerTile),q.h)
+}
+function fifthGeometry(){
+ const panels=[],G=summerTile;
+ const slopeZ=z=>z<74?z:70+bankLength+(z-74)/cos(bankAngle);
+ const low=slopeZ(74),middle=slopeZ(78),upper=slopeZ(82),top=slopeZ(86);
+ const sides=[[-10,40,-10,top],[-14,40,-14,66],[-14,66,-46,66],
+  [-46,66,-46,low],[-46,low,-66,low],[-66,low,-66,middle],
+  [-66,middle,-70,middle],[-70,middle,-70,70],[-70,70,-76,70],[-76,70,-76,41],
+  [-86,41,-86,top],[-86,top,-70,top],[-70,top,-70,upper],[-70,upper,-62,upper],
+  [-62,upper,-62,top],[-62,top,-10,top]];
+ function panelsFor(kind,fn,x1,x2,z1,z2,n){
+  for(let i=0;i<n;i++){
+   const l=lerp(z1,z2,i/n),h=lerp(z1,z2,(i+1)/n);
+   const corners=[fn(x1,l),fn(x2,l),fn(x2,h),fn(x1,h)];
+   panels.push({kind,x1,x2,l,h,corners})
+  }
+ }
+ const apron=[[-46,-10,66,top],[-62,-46,low,top],[-66,-62,low,upper],
+   [-70,-66,middle,upper],[-86,-70,70,top],[-86,-76,66,70]];
+ for(const [a,b,l,h] of apron){
+  const knots=[l,...[70,low,middle,upper].filter(v=>v>l&&v<h),h];
+  for(let i=1;i<knots.length;i++){
+   const u=knots[i-1],v=knots[i];
+   panelsFor('slope5',fifthBank,a,b,u,v,u===70&&v===low?16:1)
+  }
+ }
+ const bottom=114+TAU+2,ceiling=114+TAU+5,lip=114+TAU+6;
+ for(const [a,b,y] of [[14,74,1],[78,126,0]]){
+  panelsFor('wall5',fifthWall,a,b,102,114+y,1);
+  panelsFor('wall5',fifthWall,a,b,114+y,114+TAU+y,32);
+  panelsFor('wall5',fifthWall,a,b,114+TAU+y,lip,1)
+ }
+ panelsFor('wall5',fifthWall,74,78,bottom,ceiling,1);
+ function widths(x,z,h,sg){
+  const dx=sg*cos(h),dz=-sg*sin(h);
+  let best=28;
+  for(const [x1,z1,x2,z2] of sides){
+   const vertical=x1===x2;
+   const t=vertical?(x1-x)/dx:(z1-z)/dz;
+   if(!(t>0&&t<best))continue;
+   const v=vertical?z+t*dz:x+t*dx;
+   if(v>=min(vertical?z1:x1,vertical?z2:x2)-1e-6&&v<=max(vertical?z1:x1,vertical?z2:x2)+1e-6)best=t
+  }
+  // At inside corners the normals converge. Bound the footprint by
+  // the incoming lane until both rear wheels have cleared its edge.
+  if(sg<0&&h<0&&h>-PI/2&&z<76)best=min(best,2+7*ease(.66,7,z-66));
+  if(sg<0&&h<=-PI/2&&h>-PI&&x<=-70)best=min(best,2.2+6*ease(.66,6,-70-x));
+  return best
+ }
+ return {panels,sides,widths,low,middle,upper,top,bottom,ceiling,lip}
+}
 function pipePose(q,x){
+ if(q.kind==='slope5'||q.kind==='wall5')return fifthPose(q,x);
  if(q.kind==='trench')return trenchPose(q,x);
  if(q.kind==='channel')return channelPose(q,x);
  const G=summerTile,r=4*G,l=q.flat[0]+x*cos(q.h)-54*G;
@@ -468,7 +538,7 @@ function unguarded(q,sg){
         (q.kind==='E'&&sg*q.k<0)||(q.kind==='W'&&abs(q.bank)>.82&&(sg*q.k>0||abs(q.bank)>1.47))
 }
 function buildRoute(def){
- let trench=null,channel=null,points=[],cps=[],boosts=[],gaps=[],turns=[],hazards=[],tunnels=[],loops=[],parts=[],tally=0,at=[0,16,0],heading=0,wide=[7.8,7.2,6.85][def.difficulty],start,finish;
+ let fifth=null,trench=null,channel=null,points=[],cps=[],boosts=[],gaps=[],turns=[],hazards=[],tunnels=[],loops=[],parts=[],tally=0,at=[0,16,0],heading=0,wide=[7.8,7.2,6.85][def.difficulty],start,finish;
  function push(p,h,grade=0,bank=0,width=wide,kind='S',k=0,outer=width){
   let prev=points.at(-1); if(prev) tally+=len(sub(p,prev.p));
   let a=roll(pitch(axes(p,side(h),Y,dir(h)),grade),bank);
@@ -784,7 +854,136 @@ function buildRoute(def){
   span('finish straight',10,t=>[126+10*t,5,36,H,2]);finish=tally;
   span('runoff',7,t=>[136+7*t,5,36,H,2])
  }
- if(def.id===0)summerOne();else if(def.id===1)summerTwo();else if(def.id===2)summerThree();else if(def.id===3)summerFour();else{
+ // Summer 5, Kodub. The grid faces +Z in this export. Reverse X to
+ // preserve the driving direction and left/right choices in our frame.
+ function summerFive(){
+  const G=summerTile,H=PI/2,pt=(x,y,z)=>[x*G,16+y*G,z*G];
+  const F=fifth=fifthGeometry();
+  function span(name,n,fn){
+   const s=tally,N=Math.ceil(n*G/.84);
+   for(let i=1;i<=N;i++){
+    let [x,y,z,h,w,g=0,k=0,kind='S',left=w,bank=0]=fn(i/N);
+    if(kind==='slope5'){w=F.widths(x,z,h,1);left=F.widths(x,z,h,-1)}
+    const prior=tally,prev=points.at(-1);
+    push(pt(x,y,z),h,g,bank,w*G,kind,k/G,left*G);
+    // The flight integrates vertical motion separately from road speed.
+    if(kind==='gap')points.at(-1).s=tally=prior+abs(x*G-prev.p[0]);
+    if(kind==='wall5')points.at(-1).outer=6*G
+   }
+   parts.push([name,s,tally]);return s
+  }
+  function bend(label,sign,r,fn,a=H,wall=false){
+   const s=span(label,r*a,t=>fn(t*a,t));
+   turns.push({s,end:tally,sg:sign,radius:r*G,angle:a,wall})
+  }
+  const gate=()=>cps.push(tally);
+  const straight=(name,n,x,y,z,h,w=2,kind='S')=>span(name,n,t=>[x+sin(h)*n*t,y,z+cos(h)*n*t,h,w,0,0,kind]);
+  function fold(i){
+   for(;i<points.length;i++){const q=points[i];q.flat=q.p;Object.assign(q,fifthPose(q,0))}
+  }
+  push(pt(0,5,-38),0,0,0,2*G);
+  straight('grid',6,0,5,-38,0);start=tally;
+  span('split approach',26,t=>[0,5,-32+26*t,0,2+16*ease(4,13,26*t),0,0,'deck']);
+  const split=span('twin descents',12,t=>{
+   const d=t*12,k=min(1,d/4,(12-d)/4);
+   const drop=d<4?d*d/16:d>8?4-(12-d)**2/16:(d-2)/2;
+   return [0,5-drop,-6+d,0,18,-Math.atan(k*.5),0,'fork5']
+  });
+  F.fork={s:split,end:tally,x:0,w:6*G,sg:0,pier:true};hazards.push(F.fork);
+  function plaza(z){return 18-12*ease(12,25,z)}
+  span('merge',20,t=>[0,1,6+20*t,0,plaza(6+20*t),0,0,'deck']);
+  // The final straight runs back across this same plaza in the other
+  // direction. Its two approaches share asphalt up to the concrete nose.
+  const a=Math.atan2(3,4);
+  function approach(t,back){
+   const u=(t>.5?1-t:t)*2*a;
+   const z=t>.5?38-10*sin(u):26+10*sin(u),x=t>.5?4-10*(1-cos(u)):10*(1-cos(u));
+   const f=(6-x)/cos(u),inside=min((6+x)/cos(u),max((x-2)/cos(u),(34-z)/max(.00001,sin(u))));
+   return [back?x:-x,1,z,back?-6*H+u:-u,inside,0,(t>.5?1:-1)/10,back?'shared':'merge5',f]
+  }
+  F.merge=span('fork left',20*a,t=>approach(t,false));
+  straight('first gate',2,-4,1,38,0);gate();
+  straight('chicane approach',2,-4,1,40,0);
+  for(let i=0;i<2;i++){
+   const x=-4-4*i,z=42+12*i;
+   bend('offset left',-1,10,u=>[x-10*(1-cos(u)),1,z+10*sin(u),-u,2,0,-.1,'L'],a);
+   bend('offset right',1,10,u=>[x-4+10*(1-cos(a-u)),1,z+12-10*sin(a-u),u-a,2,0,.1,'R'],a)
+  }
+  // Unfold the incline and follow it through the staggered openings.
+  const z0=F.low+2.2,z1=F.middle+2.2,r0=z0-66,r1=10;
+  let idx0=points.length;F.begin=tally;
+  bend('incline entry',-1,r0,u=>[-12-r0*(1-cos(u)),1,66+r0*sin(u),-u,0,0,-1/r0,'slope5']);
+  straight('low line',34-r0,-12-r0,1,z0,-H,2,'slope5');
+  const slalom=straight('double opening',4,-46,1,z0,-H,2,'slope5');
+  F.divider={s:slalom,end:tally,x:G*((F.middle+F.upper)*.5-z0),w:(F.upper-F.middle)*.5*G,sg:0,pier:true};
+  hazards.push(F.divider);
+  const delta=z1-z0,b=2*Math.atan(delta/16),r=(256+delta*delta)/(4*delta);
+  bend('cross slope',1,r,u=>[-50-r*sin(u),1,z0+r*(1-cos(u)),u-H,0,0,1/r,'slope5'],b);
+  bend('upper line',-1,r,u=>[-66+r*sin(b-u),1,z1-r*(1-cos(b-u)),-H+b-u,0,0,-1/r,'slope5'],b);
+  F.pinch=straight('underpass',4,-66,1,z1,-H,2,'slope5');
+  bend('incline exit',-1,r1,u=>[-70-r1*sin(u),1,z1-r1+r1*cos(u),-H-u,0,0,-1/r1,'slope5']);
+  straight('off slope',z1-76,-80,1,z1-10,-PI,2,'slope5');
+  F.end=tally;fold(idx0);
+  span('second gate',2,t=>[-80,1,66-2*t,-PI,6-2*t,0,0,'deck',4]);gate();
+  span('down the chute',24,t=>[-80,1,64-24*t,-PI,4-2*ease(.67,1,t),0,0,'S',4-2*ease(0,.23,t)]);
+  straight('braking',6,-80,1,40,-PI);
+  bend('low hairpin',-1,6,u=>[-74-6*cos(u),1,34-6*sin(u),-PI-u,2,0,-1/6,'L'],PI);
+  straight('third gate',2,-68,1,34,-4*H);gate();
+  straight('run in',2,-68,1,36,-4*H);
+  span('steep climb',24,t=>{
+   const d=t*24,k=min(1,d/8,(24-d)/8);
+   const rise=d<8?d*d/32:d>16?8-(24-d)**2/32:(d-4)/2;
+   return [-68,1+rise,38+d,-4*H,2,Math.atan(k*.5),0,'U']
+  });
+  straight('viaduct',20,-68,9,62,-4*H);
+  bend('sky corner',1,6,u=>[-62-6*cos(u),9,82+6*sin(u),-4*H+u,2,0,1/6,'R'],H);
+  straight('fourth gate',2,-62,9,88,-3*H);gate();
+  straight('high bridge',48,-60,9,88,-3*H);gate();
+  straight('end of bridge',6,-12,9,88,-3*H);
+  // Two drops on the far side of the bridge. Stepping off either lip
+  // preserves forward velocity and loses height under gravity.
+  function drop(x,y,n,w){
+   const s=span('step',n+1,t=>[x+.35*t,y-n*t,88,-3*H,w,0,0,'gap']);
+   gaps.push({s,end:tally,base:16+G*(y-n),rise:G*n,gravity:46,slope:0,offset:0,down:true,wide:true,runup:0})
+  }
+  drop(-6,9,1,10);
+  straight('crossing roof',15.65,-5.65,8,88,-3*H,10,'deck');
+  drop(10,8,2,10);
+  straight('arch approach',39.65,10.35,6,88,-3*H,10,'deck');
+  const lintel=straight('twin arch',4,50,6,88,-3*H,10,'deck');
+  F.arch={s:lintel,end:tally,x:0,w:2*G,sg:0,pier:true};hazards.push(F.arch);
+  for(const sg of [-1,1])hazards.push({s:lintel,end:tally,x:-8*G*sg,w:2*G,sg,pier:true});
+  span('funnel',24,t=>[54+24*t,6,88,-3*H,10-8*ease(.38,1,t),0,0,'deck']);
+  span('dive',16,t=>{
+   const d=t*16,k=min(1,d/4,(16-d)/4);
+   const drop=d<4?d*d/16:d>12?6-(16-d)**2/16:(d-2)/2;
+   return [78+d,6-drop,88,-3*H,2,-Math.atan(k*.5),0,'D']
+  });
+  straight('tunnel mouth',4,94,0,88,-3*H);
+  const tunnel=straight('tunnel',24,98,0,88,-3*H,2,'T');tunnels.push([tunnel,tally]);
+  straight('sixth gate',6,122,0,88,-3*H);gate();
+  straight('turn in',2,128,0,88,-3*H);
+  bend('banked return',-1,10,(u,t)=>{
+   const w=min(12/max(.01,cos(u)),16/max(.01,-cos(u)),13/max(.01,sin(u)))-10;
+   return [130+10*sin(u),2.5*sin(u)**2,98-10*cos(u),-3*H-u,w,Math.atan(.25*sin(2*u)),-.1,'bank',2+4*smooth(t),-.4*sin(u)**2]
+  },PI);
+  straight('wall entry',4,130,0,108,-5*H,6,'deck');
+  idx0=points.length;
+  F.wall=straight('quarter pipe',48,126,0,108,-5*H,F.lip-108,'wall5');
+  F.slot=straight('wall window',4,78,0,108,-5*H,F.lip-108,'wall5');
+  F.after=tally;
+  straight('wall exit',60,74,0,108,-5*H,F.lip-108,'wall5');
+  F.wallEnd=tally;fold(idx0);points.at(-1).width=points.at(-1).outer=6*G;
+  bend('exit left',-1,10,(u,t)=>[14-10*sin(u),1,98+10*cos(u),-5*H-u,6-4*smooth(t),0,-.1,'deck',6-4*smooth(t)]);
+  straight('seventh gate',2,4,1,98,-6*H);gate();
+  straight('lower straight',58,4,1,96,-6*H);
+  span('rejoin',20*a,t=>approach(1-t,true));
+  span('shared deck',20,t=>[0,1,26-20*t,-6*H,2+(plaza(26-20*t)-2)*ease(0,.57,1-t),0,0,'shared']);
+  straight('eighth gate',2,0,1,6,-6*H);gate();
+  straight('home under start',44,0,1,4,-6*H);finish=tally;
+  straight('runoff',7,0,1,-40,-6*H)
+ }
+ if(def.id===0)summerOne();else if(def.id===1)summerTwo();else if(def.id===2)summerThree();else if(def.id===3)summerFour();else if(def.id===4)summerFive();else{
  push([0,16,-27],0); line(27); start=tally;
  for(let token of def.plan.split(' ')){
   let type=token[0],[a,b,c]=token.slice(1).split(':').map(Number),base=tally,origin=at,hd=heading,vec=dir(hd),rgt=side(hd);
@@ -827,6 +1026,16 @@ function buildRoute(def){
  function idx(s){let i=0,j=points.length-1;while(j-i>1){let k=i+j>>1;if(points[k].s>s)j=k;else i=k}return i}
  function sample(s){
   let i=idx(s),a=points[i],b=points[i+1],t=sat((s-a.s)/(b.s-a.s));
+  if(b.kind==='slope5'||b.kind==='wall5'){
+   const q={flat:mix(a.flat||a.p,b.flat,t),h:lerp(a.h,b.h,t),s,grade:0,bank:0,kind:b.kind,k:b.k};
+   if(q.kind==='wall5'){
+    q.width=(fifth.lip-108)*summerTile;q.outer=6*summerTile
+   }else{
+    const x=q.flat[0]/summerTile,z=q.flat[2]/summerTile;
+    q.width=summerTile*fifth.widths(x,z,q.h,1);q.outer=summerTile*fifth.widths(x,z,q.h,-1)
+   }
+   return Object.assign(q,fifthPose(q,0))
+  }
   if((a.flat&&b.flat)||b.kind==='channel'||b.kind==='trench'){
    const q={flat:mix(a.flat||a.p,b.flat,t),h:lerp(a.h,b.h,t),s,grade:0,bank:0,width:lerp(a.width,b.width,t),outer:lerp(a.outer,b.outer,t),kind:b.kind,k:b.k};
    if(b.kind==='channel'){
@@ -843,14 +1052,14 @@ function buildRoute(def){
   const q={p:mix(a.p,b.p,t),r:cross(u,f),u,f,s,h:lerp(a.h,b.h,t),grade:b.kind==='V'&&a.kind!=='V'?b.grade*t:a.kind==='V'&&b.kind!=='V'?0:lerp(a.grade,b.grade,t),bank:lerp(a.bank,b.bank,t),width:lerp(a.width,b.width,t),outer:lerp(a.outer,b.outer,t),kind:b.kind,k:b.k};
   if(b.splitLoop)q.splitLoop=true;return q
  }
- return {def,points,channel,trench,start,finish,distance:finish-start,cps,boosts,gaps,turns,hazards,tunnels,loops,parts,sample,idx};
+ return {def,points,fifth,channel,trench,start,finish,distance:finish-start,cps,boosts,gaps,turns,hazards,tunnels,loops,parts,sample,idx};
 }
 const routes=courses.map(buildRoute);
 
 // Road-space dynamics. Integrate position, yaw, slip and vertical flight at 120 Hz.
 const step=1/120, signOf=Math.sign;
 // Opt in by course so the same controls, physics and camera always travel together.
-const usesGripModel=id=>id===0||id===1||id===2||id===3||id===16;
+const usesGripModel=id=>id===0||id===1||id===2||id===3||id===4||id===16;
 function curveLoad(q){
  if(q.kind==='W')return 1-.76*sin(q.bank)**2;
  if(q.kind==='bank')return 1-.27*abs(sin(q.bank));
@@ -860,7 +1069,7 @@ function maxYaw(v){return min(1.56,abs(v)*.064,68/(abs(v)+14))}
 class Run{
  constructor(road){
   this.track=road;this.time=0;this.cp=0;this.splits=[];this.recording=[];this.done=false;this.moving=false;
-  this.manualRecovery=road.def.id===1||!!road.channel||!!road.trench;
+  this.manualRecovery=road.def.id===1||!!road.channel||!!road.trench||!!road.fifth;
   this.reset();this.events=[]
  }
  reset(){
@@ -917,6 +1126,26 @@ class Run{
    const move=driveWithGrip(this,input,q,dt);
    sideSpeed=move.lateral;b=move.b;edge=edgeWidth(b,this.x)-1.415;
    if(!air){
+    if(r.fifth){
+     const f=r.fifth;
+     if(b.kind==='wall5'||q.kind==='wall5'){
+      // Follow the developed distance up the wall. The aperture is at
+      // elevations six through nine, one storey above the return deck.
+      if(this.s>=f.slot-1.74&&this.s<=f.after+1.74&&
+        (this.x<(f.bottom-108)*summerTile+carExtent(this.heading)||
+         this.x>(f.ceiling-108)*summerTile-carExtent(this.heading))){
+       this.s=was;this.x-=sideSpeed*dt;
+       wreck(this.x<(f.bottom-108)*summerTile+2?'Climb the right wall':'Above the opening');return
+      }
+      if(this.s>=f.wallEnd-1.7&&this.x>6*summerTile-1.51){
+       this.s=was;this.x-=sideSpeed*dt;wreck('Return to the road');return
+      }
+     }
+     if((b.kind==='slope5'||q.kind==='slope5'||b.kind==='shared'||b.kind==='merge5'||b.kind==='wall5')&&abs(this.x)>edge+.62){
+      this.s=was;this.x-=sideSpeed*dt;
+      wreck(b.kind==='slope5'?'Missed the opening':b.kind==='wall5'?'Off the wall':'Missed the lane');return
+     }
+    }
     if(r.channel){
      const {begin,gap,land,end,lip}=r.channel;
      // Only the two vertical faces span the opening. Hold a failed run
@@ -944,7 +1173,9 @@ class Run{
      const side=h.sg||signOf(this.x-h.x)||1,wall=-side*h.x-h.w;
      const overlap=carExtent(this.heading)-side*this.x-wall;
      if(overlap<-.035)continue;
-     if(overlap>.64){wreck(h.pier?'Pass on either side':h.split?'Use either outside lane':h.sg?'Missed gate':'Hit divider');return}
+     if(overlap>.64){if(r.fifth){
+       this.s=was;this.x-=sideSpeed*dt;wreck(h===r.fifth.divider?'Stay in the opening':h===r.fifth.fork?'Use either ramp':'Missed the arch');return
+      }wreck(h.pier?'Pass on either side':h.split?'Use either outside lane':h.sg?'Missed gate':'Hit divider');return}
      barrier=wall;sg=-side;break
     }
     if(barrier===undefined&&unguarded(b,sg)){
@@ -1052,7 +1283,7 @@ class Run{
     }
    }
    if(this.s>=jump.g.end){
-    if(this.rise<-.54){
+    if(this.rise<-.54&&!jump.g.down){
      if(jump.g.high){
       this.s=jump.g.end-1.9;this.rise=jump.y-r.sample(this.s).p[1]
      }
@@ -1068,7 +1299,8 @@ class Run{
      }else this.speed*=1-min(.31,abs(this.slip)*.32);
      this.flight=null;this.rise=0;this.tilt=0;this.kick=.83;this.events.push(['land'])
     }
-   }else if(!jump.g.high&&jump.y<jump.g.base-.55&&jump.vy<0){fall('Need more speed');return}
+   }else if(jump.g.down&&jump.y<=jump.g.base){fall('Keep moving');return}
+   else if(!jump.g.high&&jump.y<jump.g.base-.55&&jump.vy<0){fall('Need more speed');return}
   }
   if(b.kind==='W'&&abs(b.bank)>1.16&&this.speed<26){fall('Carry more speed');return}
   if(b.flat&&pipePose(b,this.x).u[1]<.52&&this.speed<24){fall('Carry more speed');return}
@@ -1143,7 +1375,7 @@ function driveWithGrip(d,input,q,dt){
   if(braking||input.drift)d.boost=0;
   const surface=q.flat?pipePose(q,d.x):q;
   let accel=drive-drag-17.2*surface.f[1];
-  if(q.kind==='trench')accel+=17.2*(surface.f[1]*(1-cos(d.slip))-surface.r[1]*sin(d.slip));
+  if(q.kind==='trench'||q.kind==='slope5'||q.kind==='wall5')accel+=17.2*(surface.f[1]*(1-cos(d.slip))-surface.r[1]*sin(d.slip));
   if(q.kind==='channel')accel-=17.2*surface.r[1]*sin(d.slip);
   if(d.boost>.79&&!input.brake&&!d.stun)accel+=44;
   if(hold&&requested){
@@ -1243,7 +1475,7 @@ function railImpact(d,q,b,sideSpeed,dt,sg,wall=edgeWidth(b,sg),previous=edgeWidt
    pitch:1.72+strength*.029,bearing:b.h+d.slip,contacts:0};
   // Let a hard hit roll the car against the wall without flinging it
   // underneath the course while the driver chooses how to recover.
-  if(d.manualRecovery&&(b.flat||b.splitLoop)){
+  if(d.manualRecovery&&(b.flat||b.splitLoop||d.track.fifth)){
    d.tumble.vault=false;d.tumble.forward=0;d.tumble.lateral=0;
    d.tumble.up=5;d.tumble.yaw*=.25
   }
@@ -1765,7 +1997,7 @@ function forest(rd){
   cells.get(k).push(q)
  }
  function near(p,d,own=-1000){
-  let x=floor(p[0]/32),z=floor(p[2]/32),lim=Math.ceil((d+(id<2?55:id===2?85:id===3?110:0))/32);
+  let x=floor(p[0]/32),z=floor(p[2]/32),lim=Math.ceil((d+(id<2?55:id===2?85:id===3?110:id===4?96:0))/32);
   for(let i=x-lim;i<=x+lim;i++)for(let j=z-lim;j<=z+lim;j++){
    let list=cells.get(i+','+j);
    if(list&&list.some(q=>abs(q.s-own)>18&&(q.p[0]-p[0])**2+(q.p[2]-p[2])**2<(d+max(0,q.width-9,q.outer-9))**2))return true
@@ -1781,6 +2013,7 @@ function forest(rd){
    }
    continue
   }
+  if(rd.fifth&&(a.flat||a.kind==='shared'||a.kind==='merge5'||a.kind==='fork5'))continue;
   if(a.kind==='trench'||a.kind==='pipe'||a.kind==='channel'||a.kind==='V'||a.kind==='K'||a.kind==='gap'||a.kind==='W'||near(a.p,14,s))continue;
   let h=a.p[1]-(1.04+abs(a.r[1])*1.84+abs(a.f[1])*1.98)/a.u[1],base=axes([a.p[0],h*.5,a.p[2]],side(a.h),Y,dir(a.h));
   m.box(base,0,0,0,3.2,h,3.65,0x748a9e);
@@ -1881,11 +2114,12 @@ function trackMesh(rd){
  let m=new Mesh(),{points:pts,def:{zone},sample:at}=rd,pal=palettes[zone],tarmac=0x556071,line=0xfcffff,rail=0x233147;
  for(let i=1;i<pts.length;i++){
   let a=pts[i-1],b=pts[i],w=a.width,v=b.width,s=a.s,ramp=b.kind==='ramp',narrow=b.kind==='N',wall=b.kind==='W',loop=b.kind==='V'||b.kind==='K',boost=b.kind==='B',tunnel=b.kind==='T';
+  if(b.kind==='slope5'||b.kind==='wall5'||b.kind==='shared'||b.kind==='merge5')continue;
   if(b.kind==='gap'||b.kind==='pipe'||b.kind==='channel'||b.kind==='trench')continue;
   let t=wall?0x344763:loop?0x434f68:tunnel?0x394458:tarmac;
   let strip=(l,y,r,h,c,mat=0,l2=l,r2=r)=>m.quad(local(a,l,y),local(a,r,h),local(b,r2,h),local(b,l2,y),c,mat);
   // Split the deck along the spine so a twisting surface stays under the car.
-  const fork=b.splitLoop&&a.s>=rd.hazards[0].s&&b.s<=rd.hazards[0].end;
+  const fork=b.kind==='fork5'||b.splitLoop&&a.s>=rd.hazards[0].s&&b.s<=rd.hazards[0].end;
   const gap=fork?rd.hazards[0].w:0;
   strip(-a.outer,0,-gap,0,t,2,-b.outer,-gap);strip(gap,0,w,0,t,2,gap,v);
   if(fork){
@@ -1944,6 +2178,7 @@ function trackMesh(rd){
  if(rd.def.id===1){secondWall(m);secondScenery(m,rd)}
  if(rd.channel)thirdScenery(m,rd);
  if(rd.trench)fourthScenery(m,rd);
+ if(rd.fifth)fifthScenery(m,rd);
  function arrow(s,col,offset=0,half=0){
   let A=at(s),w=half||A.width-2.4;
   for(let sg of [-1,1]){
@@ -1953,6 +2188,7 @@ function trackMesh(rd){
  }
  for(let [s,e] of rd.boosts)for(let j=s+4;j<e-2;j+=6)arrow(j,mint);
  for(let gap of rd.gaps){
+  if(gap.down)continue;
   // The arrows lie on the launch line that leads to the offset landing.
   for(let j=gap.s-gap.runup+3;j<gap.s-2;j+=5)arrow(j,gold,gap.offset,gap.wide?4.2:2.15);
   if(!gap.wide){
@@ -2006,7 +2242,7 @@ function trackMesh(rd){
   }
  }
  for(let turn of rd.turns){
-  if(rd.def.id===1||rd.trench&&turn.s>=rd.trench.start&&turn.s<rd.trench.end)continue;
+  if(rd.def.id===1||rd.fifth&&turn.s>=rd.fifth.begin&&turn.s<rd.fifth.end||rd.trench&&turn.s>=rd.trench.start&&turn.s<rd.trench.end)continue;
   for(let j=turn.s+9;j<turn.end-8;j+=31){
    let A=at(j);
    if(turn.wall&&abs(A.bank)>.5)continue;
@@ -2045,8 +2281,8 @@ function trackMesh(rd){
   for(let sg of [-1,1])banner(m,shift(A,(edgeWidth(A,sg)+.485)*sg,-.76,0),6.42,round(s/76)%2===0?pal.accent:dark,sg)
  }
  function arch(s,finish,check){
-  let A=at(s),w=A.width,c=finish?(rd.def.id===1?red:gold):check?(rd.def.id<4?gold:mint):0x55ff98;
-  if(rd.trench&&s===rd.cps[3]){
+  let A=at(s),w=A.width,c=finish?(rd.def.id===1?red:gold):check?(rd.def.id<5?gold:mint):0x55ff98;
+  if(rd.trench&&s===rd.cps[3]||rd.fifth&&s===rd.cps[1]){
    A=shift(A,(A.width-A.outer)*.5,0,0);w=(A.width+A.outer)*.5
   }
   for(let sg of [-1,1]){
@@ -2068,13 +2304,14 @@ function trackMesh(rd){
    m.box(A,0,.025,0,w*2-.74,.034,.521,c,3)
   }
  }
- if(rd.def.id>3)arch(rd.start+8,false,false);
+ if(rd.def.id>4)arch(rd.start+8,false,false);
  else m.box(at(rd.start+3.65),0,.027,0,11.3,.046,.35,gold,3);
  rd.cps.forEach(s=>arch(s,false,true));arch(rd.finish,true,false);
  for(let sg of [-1,1]){
   m.box(at(rd.start),sg*1.826,.031,1.516,.122,.02,2.42,white);
   m.box(at(rd.start),sg*1.353,.031,2.707,1.062,.02,.135,white)
  }
+ if(rd.fifth)rd.fifth.cameraLimit=buildCameraLimits(m);
  return m.upload()
 }
 
@@ -2413,6 +2650,185 @@ function fourthBanks(m,rd){
  }
 }
 
+// The two split lanes pass over the home straight. The path across the
+// common plaza is drawn once, regardless of the direction of travel.
+function fifthScenery(m,r){
+ const F=r.fifth,G=summerTile,H=PI/2,blue=0x205abc,navy=0x1c314e,ice=0xb5f7ff,
+       orange=0xf84926,asphalt=0x556071;
+ const at=(x,y,z,h=0)=>axes([x*G,16+y*G,z*G],side(h),Y,dir(h));
+ const block=(x,y,z,w,h,d,c,k=0)=>m.box(at(x,y,z),0,0,0,w*G,h*G,d*G,c,k);
+ function beam(x,y,z,u,v,w,c,h=.44,k=0){
+  m.beam(at(x,y,z).p,at(u,v,w).p,h,h,c,k)
+ }
+ function arrow(A,x,w,c=white){
+  for(const sg of [-1,1])m.quad(...[[0,.9],[sg,-.1],[sg,-.68],[0,.32]].map(([u,v])=>local(A,x+w*u,.103,w*v)),c,3)
+ }
+ function board(A,width,sign=0,col=gold,height=4.5){
+  m.box(A,0,0,0,width,height,.51,dark);
+  m.box(A,0,.48*height,-.28,width,.24,.17,col,3);
+  m.box(A,0,-.48*height,-.28,width,.24,.17,col,3);
+  for(let k of [-1,1])for(let j=0;j<3;j++)chevron(m,A,k*(.085+.151*j)*width,0,-.29,.117*width,height*.68,sign||k,col)
+ }
+ // Red-backed start platform, with a blue-lit split at the crest.
+ for(let sg of [-1,1]){
+  block(4*sg,2.83,0,4,5.7,12,navy);
+  block(4*sg,5.82,0,4,.33,12,blue);
+  block(4*sg,5.98,0,4,.07,12,ice,3);
+  block(4*sg,5.87,5.92,4,.17,.2,gold,3);
+  block(18.45*sg,5.22,-16,.85,.96,17,orange);
+  block(18.45*sg,5.72,-16,.86,.12,17,white);
+  for(let z=-24;z<-6;z+=4)banner(m,at(18.42*sg,5.72,z),8.6,z%8?red:navy,sg);
+  for(let z of [-8,-3,2]){
+   block(2.38*sg,2.01,z,.73,3,.52,blue);
+   block(2*sg,2.34,z,.05,1.92,.13,ice,3)
+  }
+  for(let i=0;i<4;i++)arrow(yaw(at(sg*(3+2.46*i),5,-23+i*4.2),sg*(.56-.117*i)),0,3.92,i===3?gold:white);
+  for(let i=0;i<3;i++)arrow(yaw(at(sg*(10-2.6*i),1,9+i*5),-sg*.58),0,3.72,white);
+ }
+ block(0,5.4,0,4.05,1.1,12,blue);
+ board(at(0,5.87,-6.07),12*G,0,gold,6);
+ block(0,.845,32,12,.31,12.03,asphalt);
+ // Low island separates the outbound chicanes from the home straight.
+ block(0,1.87,36.1,3.85,1.77,3.8,navy);
+ block(0,2.75,36.1,3.85,.09,3.81,blue);
+ board(at(0,1.83,34.15),3.84*G,-1,gold,4.53);
+ for(let sg of [-1,1]){
+  block(5.96*sg,1.13,32,.08,.34,12,navy);
+  block(5.96*sg,1.31,32,.1,.04,12,white);
+  for(let j=0;j<4;j++)block(5.76*sg,1.012,27.5+3*j,.26,.024,3,j%2?red:white)
+ }
+ for(const z of [27,31,35]){
+  arrow(yaw(at(-4,1,z),-.1),0,3.82,gold);
+  arrow(yaw(at(4,1,z),PI+.08),0,3.82,ice)
+ }
+ // Marker hoops and lights identify the low road on the final pass.
+ for(let z of [-26,-21,-16,-11,-6,0]){
+  block(0,4.44,z,5.6,.43,.57,navy);
+  block(0,4.2,z,4.1,.061,.18,ice,3);
+  for(let sg of [-1,1])block(2.37*sg,1.98,z,.62,5,.32,blue)
+ }
+ for(const z of [16,11,7])arrow(at(0,1,z,PI),0,3.35,ice);
+ // Every curved panel is also used by the camera and tyre sampler.
+ for(const {kind,corners,l,x1,x2,h} of F.panels){
+  const bank=kind==='slope5',vertical=!bank&&l>118;
+  m.quad(...corners.map(a=>a.p),vertical?0x203b61:bank&&l>=70?0x435670:!bank&&l>=113?0x354e70:asphalt,2);
+  m.quad(...corners.map(a=>local(a,0,-1)),navy);
+  const fn=bank?fifthBank:fifthWall;
+  for(let x=x1+4;x<x2;x+=4){
+   const P=(a,b)=>local(fn(a,b),0,.027);
+   m.quad(P(x,l),P(x+.022,l),P(x+.022,h),P(x,h),0x243c5b)
+  }
+ }
+ const stripe=(fn,x1,x2,z,w,c)=>m.quad(...[[x1,z],[x2,z],[x2,z+w],[x1,z+w]].map(([x,v])=>local(fn(x,v),0,.079)),c,3);
+ // Amber and blue rails outline the two possible passes on the slope.
+ for(const [x,z,u,v] of F.sides){
+  const n=max(1,Math.ceil(abs(v-z)*2));
+  if(max(z,v)<66||z!==v&&max(z,v)<=66)continue;
+  for(let j=0;j<n;j++){
+   const A=fifthBank(lerp(x,u,j/n),max(66,lerp(z,v,j/n)));
+   const B=fifthBank(lerp(x,u,(j+1)/n),max(66,lerp(z,v,(j+1)/n)));
+   if(len(sub(B.p,A.p))<.01)continue;
+   const strip=(y,h,c,k=0)=>m.quad(local(A,0,y),local(B,0,y),local(B,0,h),local(A,0,h),c,k);
+   strip(-1.3,.67,navy);strip(.67,1.04,white,3)
+  }
+ }
+ // The low and high windows precede the offset slot under the viaduct.
+ block(-48,7.8,80,4,7.6,4,blue);
+ block(-48,4.6,71.98,4,7.8,4,navy);
+ block(-48,10.65,78,4,1.29,16,navy);
+ block(-48,10,78,4.03,.1,16,gold,3);
+ for(let z of [74,78,82,86]){
+  const ground=2+(z-74)*.5;
+  block(-45.96,(ground+10)/2,z,.12,10-ground,.095,gold,3)
+ }
+ block(-68,4.35,75.97,4,9.28,4,blue);
+ block(-68,6.97,84,4,4.03,4,blue);
+ block(-68,8.61,80,4,.51,4.1,navy);
+ block(-65.96,8.36,80,.12,.1,4,ice,3);
+ for(const z of [78,82])block(-65.94,6.6+(z-78)/4,z,.15,z===78?3.7:1.7,.095,ice,3);
+ for(let j=0;j<5;j++)sign(m,at(-15-5.6*j,7.58,86.3,-.61),-1,7.4,3.84);
+ for(let j=0;j<4;j++)sign(m,at(-87.5,2.27+j*1.48,73+3.6*j,-2.19),-1,7.4,3.64);
+ for(let s=F.begin+6;s<F.end-7;s+=15){
+  let q=r.sample(s);arrow(q,0,3.32,s>F.divider.s-55&&s<F.pinch+21?gold:white)
+ }
+ for(let x=-25;x>=-45;x-=4)arrow(yaw(fifthBank(x,F.upper+1.9),-H),0,3.1,ice);
+ for(let x=-52;x>=-62;x-=4)arrow(yaw(fifthBank(x,F.upper+.53*(x+52)+1.4),-H-.43),0,2.93,ice);
+ // A blue steel viaduct spans both transfers. Its low end leads into
+ // the two ledges between the fifth gate and the twin arch.
+ for(let x=-60;x<=-12;x+=4){
+  for(let sg of [-1,1]){
+   block(x,8.62,88+sg*1.9,4.025,.66,.23,blue);
+   block(x,8.7,88+sg*2.02,4,.091,.035,ice,3);
+   if(x%8===0)banner(m,at(x,9,88+sg*2.22,H),7.32,sg===1?blue:navy,-sg)
+  }
+ }
+ for(let x of [-60,-42,-24,-10]){
+  block(x,2.68,90.87,1.2,12.6,1.4,blue);
+  beam(x,6,90.8,x,8.54,86.36,navy,1.96)
+ }
+ for(let g of r.gaps){
+  const a=r.sample(g.s-.01),b=r.sample(g.end+.01);
+  m.box(a,0,-.198,0,a.width*2,.43,.39,gold,3);
+  m.box(b,0,-.24,0,b.width*2,.5,.58,ice,3);
+  for(let s of [g.s-22,g.s-13,g.s-4])arrow(r.sample(s),0,3.82,gold)
+ }
+ for(let sg of [-1,1]){
+  block(2,6.88,88+sg*9.85,16.4,1.47,.52,navy);
+  for(let x of [-5,0,9])block(x,4.38,88+sg*2.55,1.1,5.98,.77,blue);
+  for(let x of [16,26,36,46,56,66]){
+   block(x,1.46,88+sg*8.22,1.18,8,1,navy)
+  }
+ }
+ // Two openings, each a tile wide. The gold fascia is visible from the bridge.
+ for(const k of [-1,0,1]){
+  block(52,7.42,88+k*8,4,2.88,4,blue);
+  board(at(49.91,6.96,88+k*8,H),G*3.91,k,gold,4.99)
+ }
+ block(52,8.67,88,4.04,1.27,20,navy);
+ block(49.94,8.01,88,.08,.105,19.96,gold,3);
+ for(const i of [-1,1]){
+  for(const k of [-1,1])block(49.94,7,88+i*4+k*2,.08,2,.08,ice,3);
+  for(let x=32;x<=71;x+=4){
+   const q=ease(54,76,x);arrow(at(x,6,88-4*i*(1-q),H-i*.125+q*i*.4),0,3.6,x<54?gold:white)
+  }
+ }
+ // The right wall has a window above the return road, bracketed by two
+ // yellow stripes that continue from the entry to the exit.
+ for(const [a,b] of [[14,74],[78,126]]){
+  stripe(fifthWall,a,b,102.07,.16,white);
+  stripe(fifthWall,a,b,F.lip-.17,.17,ice);
+  for(let z of [F.bottom,F.ceiling])stripe(fifthWall,a,b,z-.079,.158,gold);
+  for(let x=a+1;x<b;x+=2)stripe(fifthWall,x-.8,x+.12,F.bottom+.14,.23,white);
+  for(let z of [102,F.lip])m.beam(fifthWall(a,z).p,fifthWall(b,z).p,1.27,1.24,navy)
+ }
+ block(76,2.91,110.06,4,6.16,16.12,navy);
+ block(76,9.57,110.06,4,1.13,16.12,blue);
+ block(76,7.51,118.14,4,3,.22,navy);
+ block(76,7.51,101.85,4,3.36,.45,blue);
+ for(const i of [-1,1]){
+  block(76+2*i,7.51,101.83,.08,3.14,.4,gold,3);
+  block(76+2*i,7.51,118.04,.08,3.14,.15,gold,3)
+ }
+ for(const x of [73.97,78.03]){
+  for(const y of [5.94,9.06])block(x,y,109.95,.13,.15,15.89,gold,3);
+  for(let z=103;z<=115;z+=2.4){
+   const A=roll(at(x,3.1,z,-H),-H);
+   chevron(m,A,0,0,x>76?-.35:.35,6.2,6,1,gold)
+  }
+ }
+ // Paint arrows along the developed curve instead of floating above it.
+ for(let x=124;x>=17;x-=4){
+  const enter=x>=78,t=enter?ease(126,80,x):ease(21,73,x);
+  const w=108+t*(F.bottom+1.5-108),a=enter?.46:-.41,c=cos(a),s=sin(a);
+  const P=(i,j)=>local(fifthWall(x-(j*c-i*s)/G,w+(j*s+i*c)/G),0,.109);
+  for(let k of [-1,1])for(let j=0;j<7;j++){
+   const pt=(v,d)=>P(k*4*v,2.63-3.11*v-d);
+   const u=j/7,v=(j+1)/7;
+   m.quad(pt(u,0),pt(v,0),pt(v,1.95),pt(u,1.95),t>.86?gold:white,3)
+  }
+ }
+}
+
 let bg,lot,stageZone=-1,stageDirty=true;
 function sizeCanvas(){
  let dpr=min(devicePixelRatio||1,1.75,2060/innerWidth,1470/innerHeight);
@@ -2581,6 +2997,14 @@ function cameraDeck(track,frame){
  for(let i=first;i<min(last,track.points.length);i++){
   const a=track.points[i-1],b=track.points[i];
   if(b.kind==='gap')continue;
+  if(b.kind==='slope5'||b.kind==='wall5'){
+   if(!includedWall)for(const {kind,corners,x1,x2} of track.fifth.panels){
+    if(kind!==b.kind||frame.p[0]<x1*summerTile-19||frame.p[0]>x2*summerTile+19||dot(corners[0].u,frame.u)<.05)continue;
+    const [p,q,r,u]=corners.map(v=>toFrame(frame,v.p));
+    triangle(p,q,r,a.s);triangle(p,r,u,a.s)
+   }
+   includedWall=true;continue
+  }
   if(b.kind==='trench'){
    if(!includedWall)for(const {corners,l,h} of track.trench.panels){
     if(frame.p[0]<l*summerTile-16||frame.p[0]>h*summerTile+16)continue;
@@ -2607,7 +3031,7 @@ function cameraDeck(track,frame){
    }
    includedWall=true;continue
   }
-  const split=b.splitLoop&&a.s>=track.hazards[0].s&&b.s<=track.hazards[0].end;
+  const split=b.kind==='fork5'||b.splitLoop&&a.s>=track.hazards[0].s&&b.s<=track.hazards[0].end;
   for(let sg of [-1,1]){
    const outer=point(a,sg*edgeWidth(a,sg)),end=point(b,sg*edgeWidth(b,sg));
    const inner=split?sg*track.hazards[0].w:0;
@@ -2658,7 +3082,7 @@ function cameraClearance(d,origin,eye,inside,frame){
 }
 // Blend the track rotation across transitions without wrapping a full turn
 // through zero. The steering springs act inside this rotating frame.
-const rotatesView=a=>a.kind==='W'||a.kind==='V'||a.kind==='K'||a.kind==='pipe'||a.kind==='channel'||a.kind==='trench';
+const rotatesView=a=>a.kind==='W'||a.kind==='V'||a.kind==='K'||a.kind==='pipe'||a.kind==='channel'||a.kind==='trench'||a.kind==='wall5'||a.kind==='slope5';
 function stuntFrame(q,under,ahead){
  const loop=a=>a.kind==='V'?a.grade:0;
  const twist=a=>a.kind==='W'||a.kind==='K'?a.bank:0;
@@ -2694,15 +3118,41 @@ function clearObstacles(d,q,eye,pivot){
   dx=(clamp(x,-w,w)-x)*t;dy=min(0,4.86-y)*t
  }
  for(const h of hazards){
+  if(d.track.fifth&&h===d.track.fifth.divider)continue;
   if(s<h.s-17||s>h.end+19)continue;
   const sg=h.sg||signOf(d.x-h.x)||1;
   const wall=h.x+sg*(h.w+.45);
   const room=sg*(d.x-wall);
   const t=ease(h.s-16,h.s-1,s)*ease(h.end+19,h.end+12,s);
-  dx=sg*max(0,sg*(wall-x))*t*ease(-.6,.1,room);
+  const push=sg*max(0,sg*(wall-x))*t*ease(-.6,.1,room);
+  if(push||!d.track.fifth)dx=push;
   // Once the driver has crossed back behind a gate, keep the lens on
   // the same side of its rear face until the boom can extend again.
   if(s>h.end&&z<0)dz=max(0,h.end+.3-s-z)*ease(.2,-.02,room)
+ }
+ const f=d.track.fifth;
+ if(f){
+  const G=summerTile;
+  if(q.kind==='wall5'){
+   // Keep the camera above the sill and below the top edge of the window.
+   const eye2=eye.slice(),open=ease(f.slot-17,f.slot-3,s)*ease(f.after+18,f.after+11,s);
+   const low=16+6*G+1.3,high=16+9*G-1.3;
+   if(pivot[1]>=low-.35&&pivot[1]<=high+.35)eye2[1]=lerp(eye[1],clamp(eye[1],low,high),open);
+   eye2[1]=min(eye2[1],16+10*G-1.13);
+   eye2[2]=max(eye2[2],102*G+1.33);
+   return eye2
+  }
+  if(q.kind==='slope5'){
+   const a=eye.slice();
+   for(const [from,to,low,high] of [[-50,-46,74,78],[-50,-46,82,86],[-70,-66,78,82]]){
+    if(pivot[0]>to*G+1.8||pivot[0]<from*G-13||pivot[2]<low*G||pivot[2]>high*G)continue;
+    if(a[0]>=from*G-1&&a[0]<=to*G+16){
+     a[2]=clamp(a[2],low*G+.92,high*G-.92);
+     if(from===-70)a[1]=min(a[1],16+8.03*G)
+    }
+   }
+   return a
+  }
  }
  const valley=d.track.trench;
  if(valley&&s>valley.start-43&&s<valley.end+18){
@@ -2723,7 +3173,7 @@ function clearObstacles(d,q,eye,pivot){
   return next
  }
  if((d.track.channel&&s<d.track.channel.begin+13&&(!q.flat||abs(d.x)<2.6*summerTile))||
-     (valley&&!d.flight&&!d.tumble)){
+     ((valley||f)&&!d.flight&&!d.tumble)){
   // When sliding, the boom can reach the columns of the gallery and
   // the outside checkpoint posts. Bound it by the road behind the car,
   // allowing for the change in road bearing around the first turn.
@@ -2738,9 +3188,9 @@ function clearObstacles(d,q,eye,pivot){
    left=max(left,d.x+(low-d.x)/t);
    right=min(right,d.x+(high-d.x)/t)
   }
-  const gate=valley?d.track.cps.find(v=>v>=s-17&&v<=s+3):d.track.cps[2];
+  const gate=valley||f?d.track.cps.find(v=>v>=s-17&&v<=s+3):d.track.cps[2];
   if(s>=gate-3&&s<=gate+17){
-   const w=2*summerTile-1.67;
+   const w=(f&&gate===d.track.cps[1]?4:2)*summerTile-1.67;
    const t=ease(gate-3,gate,s)*ease(gate+17,gate+12,s);
    left=lerp(left,max(left,-w),t);right=lerp(right,min(right,w),t)
   }
@@ -2753,6 +3203,49 @@ function clearObstacles(d,q,eye,pivot){
  if(dx&&z<0)z=-sqrt(max(0,reach**2-(x+dx-off[0])**2));
  return local(q,x+dx,y+dy,z+dz)
 }
+// On Summer 5 the overhead road, arch supports and wall opening are
+// separate from the surface below the wheels. Index the actual mesh once
+// per load so the boom also clears those structures during sideways slides.
+function buildCameraLimits(m){
+ const cells=new Map(),v=m.a,tri=new Float32Array(v.length/30*9),cell=x=>floor(x/12);
+ for(let i=0,j=0;i<v.length;i+=30,j+=9){
+  let l=Infinity,h=-Infinity,a=Infinity,b=-Infinity;
+  for(let k=0;k<3;k++){
+   const t=i+k*10,x=v[t],z=v[t+2];
+   l=min(l,x);h=max(h,x);a=min(a,z);b=max(b,z);
+   for(let d=0;d<3;d++)tri[j+k*3+d]=v[t+d]-(k?v[i+d]:0)
+  }
+  for(let x=cell(l);x<=cell(h);x++)for(let z=cell(a);z<=cell(b);z++){
+   const key=x*1024+z;
+   if(!cells.has(key))cells.set(key,[]);
+   cells.get(key).push(j)
+  }
+ }
+ return (origin,eye)=>{
+  const [dx,dy,dz]=sub(eye,origin);
+  let nearest=1.1;
+  for(let x=cell(min(origin[0],eye[0]));x<=cell(max(origin[0],eye[0]));x++)
+  for(let z=cell(min(origin[2],eye[2]));z<=cell(max(origin[2],eye[2]));z++){
+   const bin=cells.get(x*1024+z);if(!bin)continue;
+   for(const i of bin){
+    const ax=tri[i+3],ay=tri[i+4],az=tri[i+5],bx=tri[i+6],by=tri[i+7],bz=tri[i+8];
+    const px=dy*bz-dz*by,py=dz*bx-dx*bz,pz=dx*by-dy*bx;
+    const det=ax*px+ay*py+az*pz;
+    if(abs(det)<1e-7)continue;
+    const rx=origin[0]-tri[i],ry=origin[1]-tri[i+1],rz=origin[2]-tri[i+2];
+    const u=(rx*px+ry*py+rz*pz)/det;
+    if(u<-.00001||u>1.00001)continue;
+    const qx=ry*az-rz*ay,qy=rz*ax-rx*az,qz=rx*ay-ry*ax;
+    const v=(dx*qx+dy*qy+dz*qz)/det;
+    if(v<-.00001||v+u>1.00001)continue;
+    const t=(bx*qx+by*qy+bz*qz)/det;
+    if(t>.00001&&t<nearest)nearest=t
+   }
+  }
+  return nearest<=1.03?max(.02,nearest-.044):1
+ }
+}
+
 function gripCamera(d,q,car,dt){
  let crash=d.tumble||d.stranded,view=cameraMode,inside=view===1&&!crash&&!d.fall,far=view===2;
  let air=d.flight,dist=far?10.55:7.88,height=far?4.85:3.16;
@@ -2763,7 +3256,7 @@ function gripCamera(d,q,car,dt){
  // Follow the slope in the direction the camera is actually looking. During
  // a slide the cross-slope becomes part of the uphill/downhill view.
  const forward=dir(goal),right=side(goal);
- const frame=q.flat?{...pipePose(q,d.x),s:q.s}:(d.track.loops.length||d.track.channel||d.track.trench)?stuntFrame(q,under,ahead):null;
+ const frame=q.flat?{...pipePose(q,d.x),s:q.s}:(d.track.loops.length||d.track.channel||d.track.trench||d.track.fifth)?stuntFrame(q,under,ahead):null;
  const up=frame?frame.u:Y;
  const gradeAt=a=>rotatesView(a)?0:atan2(-dot(a.u,forward),a.u[1]);
  let grade=gradeAt(under)*.22+gradeAt(q)*.49+gradeAt(ahead)*.29;
@@ -2810,6 +3303,11 @@ function gripCamera(d,q,car,dt){
   let focus=plus(local(base,0,1.03+.12*drift,lookAhead),up,belowRamp?0:max(-10,min(0,lift)-edgeDrop));
   if(frame)focus=plus(focus,shift,-lookAhead/dist);
   camera=look(eye,focus,base.u)
+ }
+ if(d.track.fifth?.cameraLimit&&!inside){
+  const origin=local(car,0,.75),reach=d.track.fifth.cameraLimit(origin,camera.p);
+  c.reach=min(reach,exp(c.reach??1,reach,11,dt));
+  if(c.reach<.9999)camera.p=mix(origin,camera.p,c.reach)
  }
  return {camera,zoom,base}
 }
@@ -2923,16 +3421,21 @@ function miniature(r){
   for(const [x,z,u,v] of r.trench.sides)
    m.beam(bankSection(x,z).p,bankSection(u,v).p,2.7,2.3,gold,3);
  }
+ if(r.fifth){
+  for(const {corners,kind} of r.fifth.panels)m.quad(...corners.map(q=>q.p),kind==='wall5'?0xf65428:0x384a68);
+  for(const x of [14,78])m.beam(fifthWall(x,r.fifth.lip).p,fifthWall(x===14?74:126,r.fifth.lip).p,2.2,2.2,gold,3)
+ }
  let w=unitScale*11.9;
  for(let i=1;i<pts.length;i++){
   let a=pts[i-1],b=pts[i];
   if(b.kind==='gap'||b.kind==='channel'||a.kind==='channel'||b.kind==='trench'||a.kind==='trench')continue;
-  if(id<4)w=max(8,(b.width+b.outer)*.47);
-  if(id===1||id===2||id===3){
+  if(b.kind==='slope5'||b.kind==='wall5'||b.kind==='shared'||a.kind==='shared')continue;
+  if(id<5)w=max(8,(b.width+b.outer)*.47);
+  if(id===1||id===2||id===3||id===4){
    const pipe=b.kind==='pipe',loop=b.kind==='V';
    for(const sg of [-1,1]){
     const wa=sg*edgeWidth(a,sg),wb=sg*edgeWidth(b,sg);
-    const mid=loop&&a.s>r.hazards[0].s&&a.s<r.hazards[0].end?sg*r.hazards[0].w:0;
+    const mid=b.kind==='fork5'?sg*r.fifth.fork.w:loop&&a.s>r.hazards[0].s&&a.s<r.hazards[0].end?sg*r.hazards[0].w:0;
     const n=pipe?9:1;
     for(let j=0;j<n;j++){
      const at=(q,x,t)=>deckPoint(q,lerp(mid,x,t/n));
@@ -3051,9 +3554,9 @@ function read(key,fallback){try{return JSON.parse(localStorage.getItem(prefix+ke
 function write(key,v){try{localStorage.setItem(prefix+key,JSON.stringify(v));return true}catch{return false}}
 const pad=(i,n=2)=>(''+i).padStart(n,'0');
 function timeText(t){let ms=round(t*1000);return pad(floor(ms/60000))+':'+pad(floor(ms/1000)%60)+'.'+pad(ms%1000,3)}
-const courseVersion=id=>id<4?'3':'2',recordKey=id=>'v'+courseVersion(id)+'best'+id;
+const courseVersion=id=>id<5?'3':'2',recordKey=id=>'v'+courseVersion(id)+'best'+id;
 for(let r of routes)saved[r.def.id]=read(recordKey(r.def.id),null);
-const golds=[21,20,26,49,82,74,77,26,71,111,57,67,44,64,28,80,131];
+const golds=[21,20,26,49,78,74,77,26,71,111,57,67,44,64,28,80,131];
 function medal(index){let record=saved[index];if(!record)return 0;let ratio=record.time/golds[index];return ratio<=1?3:ratio<=1.22?2:1}
 let selected=0,menuZone=-1,mode='menu',lastSelection=[0,7,12],noticeTimeout,toastTimeout;
 function toast(msg){
@@ -3076,7 +3579,7 @@ function selectCourse(id,force=false){
   menuZone=zone;document.querySelectorAll('[data-zone]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.zone==zone));
  }
  for(let b of list.children)b.setAttribute('aria-pressed',b.dataset.id==id);
- $('roundName').textContent=id<4?'Layout by Kodub':zones[zone]+' '+pad(r.def.number)+'  /  Time Trial';
+ $('roundName').textContent=id<5?'Layout by Kodub':zones[zone]+' '+pad(r.def.number)+'  /  Time Trial';
  $('courseTitle').textContent=name;
  let width=$('courseTitle').offsetWidth,limit=innerWidth*(innerWidth/innerHeight<.9?.61:.345);
  $('courseTitle').style.transform='scaleX('+min(1.05,limit/width)+')';
@@ -3209,6 +3712,27 @@ function nextNote(){
    else note={d:-1,side:'',label:'Line up'}
   }
  }
+ if(r.fifth){
+  const f=r.fifth,G=summerTile;
+  if(s<f.fork.s)note={d:f.fork.s-s,side:'',label:'Take either ramp'};
+  else if(s>f.fork.end-14&&s<r.cps[0]-11)note={d:r.cps[0]-s,side:'Left',label:'Left gate'};
+  else if(s>f.begin+39&&s<f.pinch){
+   const high=deckPoint(r.sample(s),run.x)[2]>82*G;
+   if(s<f.divider.s-2)note={d:f.divider.s-s,side:'',label:high?'High opening':'Low opening'};
+   else note={d:f.pinch-s,side:high?'Left':'Right',label:high?'Move down':'Up the bank'}
+  }
+  else if(s>=f.pinch&&s<f.end-21)note={d:-1,side:'Left',label:'Down the bank'};
+  else if(s>r.cps[4]-34&&s<r.gaps[1].end)note={d:-1,side:'',label:'Two drops'};
+  else if(s>f.arch.s-160&&s<f.arch.s)note={d:f.arch.s-s,side:'',label:'Either arch'};
+  else if(s>f.arch.end&&s<f.arch.end+95)note={d:f.arch.end+99-s,side:abs(run.x)<5?'':run.x>0?'Left':'Right',label:'Center tunnel'};
+  else if(s>f.wall-21&&s<f.slot){
+   const high=run.x/G+108-f.bottom;
+   note={d:f.slot-s,side:high>2.45?'Left':high>.6?'':'Right',hot:v<27||high<.5&&s>f.slot-65,
+    label:v<27?'Build speed':high>2.45?'Too high':high>.6?'Hold the line':s>f.slot-88?'Climb higher':'Ride the wall'}
+  }else if(s>=f.slot&&s<f.after)note={d:-1,side:'',label:'Stay high'};
+  else if(s>=f.after&&s<f.wallEnd-82)note={d:f.wallEnd-s,side:'Left',label:'Back to road'};
+  else if(s>=r.cps[6]+85&&s<r.cps[7]-14)note={d:r.cps[7]-s,side:'',label:'Center gate'}
+ }
  let el=$('ahead');
  el.hidden=!note||!!run.tumble||run.stranded||run.waiting||!run.moving||!!run.flight||!!run.fall||!!run.wreck;
  if(!el.hidden){
@@ -3293,6 +3817,7 @@ function help(){
  let controls=[['Accelerate','W','↑'],['Steer','A','D','←','→'],['Brake / reverse','S','↓'],driftRow,['Respawn','R'],['Restart track','T'],['Camera','C'],['Pause','Space']];
  let html=controls.map(([name,...buttons])=>'<div class="setting">'+name+'<span>'+buttons.map(k=>'<kbd>'+k+'</kbd>').join(' ')+'</span></div>').join('');
  if(usesGripModel(selected))html+='<p class="technique">Steer and hold S or ↓ to drift. Stay on the gas to carry speed. Release the brake and countersteer to straighten out.</p>';
+ if(selected===4)html+='<p class="technique">Take either ramp, then aim for the left gate. Stay low on the first bank and climb toward the second opening. After checkpoint 6, exit the hairpin and climb the right wall between the yellow lines. Steer left after the opening.</p>';
  if(selected===3)html+='<p class="technique">Carry 180 km/h up the jump. Brake before the end of the bridge. After checkpoint 4, take the left turn, cross from the right bank to the left, then aim right for the finish lane.</p>';
  if(selected===2)html+='<p class="technique">Pass either side of the first pillar. After checkpoint 3, climb either wall before the floor ends. Steer back to the center when the road returns.</p>';
  if(selected===1)html+='<p class="technique">Enter the loop on either side and move to the center at the top. After checkpoint 2, ride the wall across the gap and aim left for the finish.</p>';

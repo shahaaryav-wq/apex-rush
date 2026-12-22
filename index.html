@@ -548,15 +548,57 @@ function sixthPose(q,x){
 // Summer 7 (Kodub). X is relative to column 8. The start faces decreasing
 // source Z. Use distances along the bank and around the tunnel for steering.
 const sevenPoint=(x,y,z)=>[x*summerTile,16+y*summerTile,z*summerTile];
+// Front face of the blue wall and the two lanes either side of the plaza.
+const sevenSlab={front:31.775,half:6*summerTile,span:14*summerTile};
+function sevenOpenDeck(f,s){
+ return (s>=f.out&&s<f.divider)||(s>=f.cross&&s<f.bridge)
+}
 const tubeHalf=(4+4*PI)*summerTile;
 function tubeFloor(x){return x-tubeHalf*(2*floor(x/(2*tubeHalf))+1)}
 // The tunnel floor and the following road use different lateral origins.
 // Blend both frames in the same coordinates before choosing the origin.
 function blendSevenX(x1,x2,s,t,exit){
- if(abs(x2-x1)<tubeHalf*.5)return lerp(x1,x2,t);
+ if(abs(s-exit)>7||abs(x2-x1)<tubeHalf*.5)return lerp(x1,x2,t);
  const offset=round((x1-x2)/tubeHalf)*tubeHalf;
  const firstOnRoad=abs(x1)<tubeHalf*.5;
  return lerp(x1,x2+offset,t)-(firstOnRoad===(s>=exit)?0:offset)
+}
+// Close to the inside of the hairpin a short drive can cover a large
+// angle. Blend physical positions and bearings, even when changing exits.
+function bankCoordinates(f,x,l){
+ const R=sevenSlab.half,sign=f.side;
+ if(l<=0){
+  const returning=abs(x)>R;
+  return returning?{s:f.turnEnd-l,x:sign*2*R-x,h:sign*PI}:{s:f.turn+l,x,h:0}
+ }
+ const dx=R-sign*x,u=atan2(l,dx);
+ return {s:f.turn+R*u,x:sign*(R-Math.hypot(dx,l)),h:sign*u}
+}
+function sevenBlend(f,s0,x0,side0,s1,x1,side1,t){
+ if(s0>=f.turn-7&&s0<=f.turnEnd+7&&s1>=f.turn-7&&s1<=f.turnEnd+7){
+  const R=sevenSlab.half;
+  function unfold(s,x,k){
+   if(s<f.turn)return {x,l:s-f.turn,h:0};
+   if(s>f.turnEnd)return {x:k*2*R-x,l:f.turnEnd-s,h:k*PI};
+   const u=(s-f.turn)/R,r=R-k*x;
+   return {x:k*(R-r*cos(u)),l:r*sin(u),h:k*u}
+  }
+  const a=unfold(s0,x0,side0),b=unfold(s1,x1,side1);
+  if(Math.hypot(a.x-b.x,a.l-b.l)>7)return null;
+  const p=bankCoordinates(f,lerp(a.x,b.x,t),lerp(a.l,b.l,t));
+  p.bearing=(old,next)=>{
+   const from=old+a.h,change=next+b.h-from;
+   return from+atan2(sin(change),cos(change))*t-p.h
+  };
+  return p
+ }
+ if(abs(s1-s0)>12.5)return null;
+ const s=lerp(s0,s1,t);
+ if(side0!==side1&&s>=f.out&&s<f.divider){
+  const a=sevenSide(side0).sample(s0),b=sevenSide(side1).sample(s1);
+  return {s,x:sevenSide(f.side).sample(s).p[0]-lerp(a.p[0]-x0,b.p[0]-x1,t)}
+ }
+ return {s,x:blendSevenX(x0,x1,s,t,f.exit)}
 }
 function tubePose(x,z){
  const l=x-2*tubeHalf*round(x/(2*tubeHalf)),d=abs(l)/summerTile,sg=l<0?-1:1;
@@ -1213,13 +1255,13 @@ function buildRoute(def,branch=1){
   f.pick=tally;
   span('upper ramp',16,t=>{
    const l=t*16,y=l<4?l*l/12:l>12?8-(16-l)**2/12:(l-2)*2/3;
-   return [0,23+y,34+l,0,6-.94*ease(.75,1,t),Math.atan(min(l,4,16-l)/6),0,'U']
+   return [0,23+y,34+l,0,6,Math.atan(min(l,4,16-l)/6),0,'U']
   });
   f.turn=turn('banked hairpin',6,PI,1,(u,t)=>{
-   const outer=min((cos(u)>0?12:8)/max(.001,abs(cos(u))),bankEdge/max(.001,sin(u)))-6;
-   return [6-6*cos(u),31,6*sin(u),u,5.06,0,1/6,'bend7',outer]
+   const outer=min((cos(u)>0?20:8)/max(.001,abs(cos(u))),bankEdge/max(.001,sin(u)))-6;
+   return [6-6*cos(u),31,6*sin(u),u,6,0,1/6,'bend7',outer]
   });
-  span('outer gate',2,t=>[12,31,50-2*t,PI,5.06+.94*t,0,0,'S',2]);gate();
+  f.turnEnd=span('outer gate',2,t=>[12,31,50-2*t,PI,6,0,0,'S',2]);gate();
   span('return ledge',14,t=>[12-6*t,31,48-14*t,PI,6-6*t,0,0,'apron7',2+6*t]);
   // Both entrances climb on the outside. The two loop exits flank
   // the straight that passes through the same opening on the return.
@@ -1235,10 +1277,11 @@ function buildRoute(def,branch=1){
   arc('loop crown',PI,6,44,34,PI,()=>[4,8]);
   f.cut=arc('loop descent',PI,6,44,34,3*H,()=>[4,8]);
   f.out=tally;loops.push([f.loop,f.out,4*G]);
-  span('loop exit',4,t=>[6,40,34-4*t,PI,4,0,0,'apron7',8-8*ease(0,.41,t)]);
+  f.block=f.out+(34-sevenSlab.front)*G;
+  span('loop exit',4,t=>[6,40,34-4*t,PI,12,0,0,'apron7',0]);
   f.narrow=tally;
-  span('upper plaza',16,t=>[6-2*t,40,30-16*t,PI,4-2*t+2*ease(0,.28,t)*ease(1,.92,t),0,0,'apron7',2*t]);
-  span('divided road',6,t=>[4,40,14-6*t,PI,2]);
+  span('upper plaza',16,t=>[6-2*t,40,30-16*t,PI,12-2*t,0,0,'apron7',2*t]);
+  f.divider=span('divided road',6,t=>[4,40,14-6*t,PI,2]);
   // Tangent reverse curves feed the outdoor hairpin.
   function offset(name,x,z,h){
    const a=2*Math.atan(1/3),k0=h===PI?-1:1;
@@ -1252,8 +1295,9 @@ function buildRoute(def,branch=1){
   turn('sky exit',8,H,1,u=>[-8*sin(u),40,-4-8*cos(u),3*H+u,2,0,1/8]);
   offset('return offset',-8,-4,TAU);
   span('return road',6,t=>[-4,40,8+6*t,TAU]);f.cross=tally;
-  span('center crossover',16,t=>[-4+4*t,40,14+16*t,TAU,2+(8-4*t)*ease(0,.06,t)*ease(1,.90,t),0,0,'apron7',2+4*t*ease(1,.90,t)]);
-  f.mid=span('under both loops',10,t=>[0,40,30+10*t,TAU]);
+  span('center crossover',16,t=>[-4+4*t,40,14+16*t,TAU,10-4*t,0,0,'apron7',2+4*t]);
+  f.mid=span('under both loops',4,t=>[0,40,30+4*t,TAU]);
+  f.bridge=span('center opening',6,t=>[0,40,34+6*t,TAU]);
   span('tower straight',24,t=>[0,40,40+24*t,TAU]);gate();
   span('wall gate',2,t=>[0,40,64+2*t,TAU]);
   f.wall=arc('tower wall',TAU,0,44,66,0,()=>[2]);
@@ -1329,6 +1373,10 @@ function buildRoute(def,branch=1){
    const tube=b.kind==='tube7',flat=mix(a.flat||(tube?a.p:[0,0,0]),b.flat,t);
    const q={flat,p:flat,h:lerp(a.h,b.h,t),s,grade:tube?PI:0,bank:0,kind:b.kind,k:b.k,width:lerp(a.width,b.width,t),outer:lerp(a.outer,b.outer,t)};
    if(tube)q.width=q.outer=tubeHalf;
+   else{
+    const R=sevenSlab.half;
+    flat[0]=seventh.side*R*(1-cos(q.h));flat[2]=seventh.side*R*sin(q.h)
+   }
    return Object.assign(q,sevenPose(q,0))
   }
   if(b.kind==='bank6'){
@@ -1361,6 +1409,13 @@ function buildRoute(def,branch=1){
   }
   let f=unit(mix(a.f,b.f,t)),r=unit(mix(a.r,b.r,t)),u=unit(cross(f,r));
   const q={p:mix(a.p,b.p,t),r:cross(u,f),u,f,s,h:lerp(a.h,b.h,t),grade:b.kind==='V'&&a.kind!=='V'?b.grade*t:a.kind==='V'&&b.kind!=='V'?0:lerp(a.grade,b.grade,t),bank:lerp(a.bank,b.bank,t),width:lerp(a.width,b.width,t),outer:lerp(a.outer,b.outer,t),kind:b.kind,k:b.k};
+  if(seventh){
+   if(sevenOpenDeck(seventh,s)){
+    const w=s<seventh.block||s>seventh.bridge-(34-sevenSlab.front)*summerTile?sevenSlab.span:sevenSlab.half;
+    const center=q.p[0]*q.r[0];
+    q.width=w-center;q.outer=w+center
+   }else if(s>=seventh.divider&&s<seventh.offset)q.outer=q.width=2*summerTile
+  }
   if(b.splitLoop)q.splitLoop=true;return q
  }
  return {def,points,seventh,sixth,fifth,channel,trench,start,finish,distance:finish-start,cps,boosts,gaps,turns,hazards,tunnels,loops,parts,sample,idx};
@@ -1443,17 +1498,18 @@ class Run{
    sideSpeed=move.lateral;b=move.b;edge=edgeWidth(b,this.x)-1.415;
    if(!air){
     if(r.seventh){
+     const oldTrack=r;
+     r=this.track;
      const f=r.seventh;
-     const miss=msg=>{this.s=was;this.x=move.oldX;wreck(msg)};
+     const miss=msg=>{this.track=oldTrack;this.s=was;this.x=move.oldX;wreck(msg)};
+     if(move.divider){miss('Hit the divider');return}
      const opening=2*summerTile-carExtent(this.heading);
      if(move.blocked||b.kind==='tube7'&&this.s>f.exit-2.1&&abs(tubeFloor(this.x))>opening){miss('Exit on the floor');return}
      if(b.kind==='tube7'&&this.s<f.tube+1.7&&abs(this.x)>opening){miss('Missed the opening');return}
-     if(b.kind==='bend7'||q.kind==='bend7'||b.kind==='apron7'||q.kind==='apron7'){
-      if(this.x>b.width-1.04||this.x<1.04-b.outer){
-       miss(this.s<f.loop?'Missed the turn':this.s<f.narrow+6?'Move inside the loop':'Missed the opening');return
-      }
+     if(this.s>f.out-3&&this.s<f.bridge+3){
+      const blocked=sevenOpening(this,b);
+      if(blocked){miss(blocked);return}
      }
-     if(this.s>f.narrow-2&&this.s<f.cross-8&&abs(this.x)>edge+.62){miss('Missed the lane');return}
     }
     if(r.sixth&&(b.kind==='bank6'||q.kind==='bank6')&&abs(this.x)>edge+.62){
      this.s=was;this.x-=sideSpeed*dt;wreck('Missed the underpass');return
@@ -1514,8 +1570,19 @@ class Run{
       }wreck(h.pier?'Pass on either side':h.split?'Use either outside lane':h.sg?'Missed gate':'Hit divider');return}
      barrier=wall;sg=-side;break
     }
-    if(b.kind==='tube7'){
-     this.wallLoad=0;this.wallContact=false
+    if(r.seventh&&barrier===undefined){
+     if(b.kind==='tube7')sevenClearContact(this);
+     else if(b.kind==='bend7'){
+      if(sevenBankRail(this,q,b,dt))return
+     }else{
+      // Measure the distance to both edges, even on an off-center lane.
+      // Motion of its reference line is not motion of a physical rail.
+      sg=b.width-this.x<b.outer+this.x?1:-1;
+      const wall=edgeWidth(b,sg),f=r.seventh;
+      const fixed=b.kind==='apron7'||q.kind==='apron7'||q.flat||
+       sevenOpenDeck(f,q.s)||sevenOpenDeck(f,b.s);
+      if(railImpact(this,q,b,sideSpeed,dt,sg,wall,fixed?wall:edgeWidth(q,sg)))return
+     }
     }else if(barrier===undefined&&unguarded(b,sg)){
      this.wallLoad=0;this.wallContact=false;
      if(abs(this.x)>edge+.96){
@@ -1667,9 +1734,11 @@ function playback(data,time){
  let v=[20,50,500,20,400,20,400,50];
  if(a.length===9){
   v.push(1);
-  if(abs(a[0]-b[0])>250)return a.map((n,j)=>n/v[j]);
+  const frame=sevenBlend(sevenSide(a[8]).seventh,a[0]/20,a[1]/50,a[8],b[0]/20,b[1]/50,b[8],f-i);
+  if(!frame)return a.map((n,j)=>n/v[j]);
   const p=a.map((n,j)=>lerp(n,b[j],f-i)/v[j]);
-  p[1]=blendSevenX(a[1]/50,b[1]/50,p[0],f-i,routes[6].seventh.exit);
+  p[0]=frame.s;p[1]=frame.x;
+  if(frame.bearing)p[2]=frame.bearing(a[2]/500,b[2]/500);
   p[8]=a[8];return p
  }
  if(a.length===8&&abs(a[0]-b[0])>250)return a.map((n,j)=>n/v[j]);
@@ -1724,6 +1793,12 @@ function driveWithGrip(d,input,q,dt){
   if(q.kind==='bend7'||q.kind==='tube7'||q.kind==='bank6'||q.kind==='trench'||q.kind==='slope5'||q.kind==='wall5')accel+=17.2*(surface.f[1]*(1-cos(d.slip))-surface.r[1]*sin(d.slip));
   if(q.kind==='channel')accel-=17.2*surface.r[1]*sin(d.slip);
   if(d.boost>.79&&!input.brake&&!d.stun)accel+=44;
+  if(d.track.seventh&&q.kind==='V'&&input.gas&&!input.brake&&!d.stun&&accel<0){
+   // Compensate most of the load on powered climbs. Gravity still slows
+   // coasting cars and a slow entry can still fail to clear the loop.
+   const climb=surface.f[1]*cos(d.slip);
+   accel*=1-.78*ease(.12,.92,climb)*ease(12,24,v)
+  }
   if(hold&&requested){
    // Keep the slide close to entry speed. Bleed excess speed progressively,
    // including on the downhill side of the bank. Lifting off slows it more.
@@ -1764,11 +1839,20 @@ function driveWithGrip(d,input,q,dt){
  const gravity=q.kind==='W'?6.85*sin(q.bank)*clamp(1-(d.speed/55)**2,-.57,1):0;
  d.slide=exp(d.slide,gravity,4.4,dt);
  const forward=cos(d.slip)*d.speed*dt,lateral=sin(d.slip)*d.speed+d.slide;
- let ds=forward/clamp(1-d.x*q.k*cos(q.bank),q.kind==='bend7'?.14:.52,q.kind==='bend7'?3.1:2.08);
+ if(d.track.seventh){
+  const f=d.track.seventh;
+  if(q.kind==='bend7'||q.s<f.turn&&q.s+forward>=f.turn||q.s>=f.turnEnd&&q.s+forward<f.turnEnd){
+   d.spin+=d.speed*dt;
+   return sevenBankMove(d,q,forward,lateral,dt)
+  }
+ }
+ let ds=forward/clamp(1-d.x*q.k*cos(q.bank),.52,2.08);
  if(!q.flat&&q.kind!=='apron7'&&!air&&abs(ds)>.00001&&abs(d.x)>.01){
   const x=d.x+.5*lateral*dt,from=local(q,x);
   for(let i=0;i<2;i++){
-   let to=local(d.track.sample(d.s+ds),x);
+   const next=d.track.sample(d.s+ds);
+   if(next.kind==='apron7')break;
+   let to=local(next,x);
    const ratio=abs(forward)/max(.000001,len(sub(to,from)));
    if(abs(ratio-1)<.0005)break;
    ds*=clamp(ratio,.5,2)
@@ -1777,11 +1861,17 @@ function driveWithGrip(d,input,q,dt){
  if(q.kind==='gap')ds*=1.003;
  d.s=clamp(d.s+ds,d.track.start-17,d.track.finish+.5);
  if(d.s<=d.track.start-17)d.speed=max(0,d.speed);
- const b=d.track.sample(d.s),oldX=d.x;
+ const oldX=d.x;let b=d.track.sample(d.s);
  d.x+=lateral*dt;d.spin+=d.speed*dt;
  if(d.track.seventh){
   if(q.kind==='apron7'||b.kind==='apron7')d.x-=dot(sub(b.p,q.p),q.r);
-  const exit=d.track.seventh.exit;
+  const {exit,divider}=d.track.seventh;
+  if(d.s>=divider-8&&d.s<=divider){
+   const x=b.p[0]-d.x;
+   if(x*d.track.seventh.side<-.75){
+    d.track=sevenSide(x);b=d.track.sample(d.s);d.x=b.p[0]-x
+   }
+  }
   if(q.s<exit&&d.s>=exit){
    const x=tubeFloor(d.x);
    if(abs(x)>2*summerTile-carExtent(d.heading))return {lateral,b,oldX,blocked:true};
@@ -1802,6 +1892,7 @@ function railImpact(d,q,b,sideSpeed,dt,sg,wall=edgeWidth(b,sg),previous=edgeWidt
  // Measure the tyre footprint along the rail, including the rail's movement
  // into the car at a narrowing. A sideways car occupies much more width.
  const ab=abs(d.speed),dist=wall-carExtent(d.heading)-d.x*sg;
+ if(d.track.seventh&&dist>0){sevenClearContact(d);return false}
  if(d.wallSide!==sg)d.wallLoad=0;
  d.wallSide=sg;d.wallContact=false;
  if(dist>.035){
@@ -1810,6 +1901,12 @@ function railImpact(d,q,b,sideSpeed,dt,sg,wall=edgeWidth(b,sg),previous=edgeWidt
  const ds=d.s-q.s,wallChange=wall-previous,slope=wallChange/(ds||1);
  const closing=max(0,(sideSpeed*sg-wallChange/dt)/Math.hypot(1,slope));
  const pressure=sat(sg*d.steer),pinned=pressure>.26||closing>1.2||d.wallLoad>.03&&sg*sin(d.heading)>.1;
+ if(d.track.seventh&&!pinned&&closing<1.2){
+  // A parallel brush can separate the tyres from the rail without
+  // recording a collision or transferring forward speed into a roll.
+  if(dist<0)d.x+=sg*dist;
+  sevenClearContact(d);return false
+ }
  if(!pinned&&dist>=0){d.wallLoad=max(0,d.wallLoad-dt*.85);return false}
  const first=d.hit<=0;
  d.wallContact=true;d.boost=0;
@@ -1823,7 +1920,8 @@ function railImpact(d,q,b,sideSpeed,dt,sg,wall=edgeWidth(b,sg),previous=edgeWidt
  else d.wallLoad=max(0,d.wallLoad-dt);
  // An exposed wheel can climb the rail. A hard oblique hit can vault it in
  // one go, while steering into it for longer builds up a similar roll moment.
- if(closing>13.35||ab>8.5&&(d.wallLoad>.73||abs(d.tip)>.91)){
+ const loadRoll=d.track.seventh?pressure>.45&&d.wallLoad>.86:d.wallLoad>.73||abs(d.tip)>.91;
+ if(closing>13.35||ab>8.5&&loadRoll){
   const vault=closing>17||ab>37&&closing>10||ab>24&&d.wallLoad>.73;
   const strength=clamp(max(closing,ab*.31)+d.wallLoad*5.7,10,33);
   d.tumble={age:0,sg,vault,
@@ -1850,12 +1948,12 @@ function railImpact(d,q,b,sideSpeed,dt,sg,wall=edgeWidth(b,sg),previous=edgeWidt
   if(d.speed<0)angle=atan2(-side,-forward);
   d.beta=atan2(sin(d.heading-angle),cos(d.heading-angle));d.slip=angle;
   d.yawKick+=sg*(front?-1:1)*min(3.3,(.056+.013*closing)*closing);
-  d.speed=signOf(d.speed)*min(ab,Math.hypot(forward,side))*clamp(.965-.025*closing,.49,.95);
-  d.stun=closing>7?.14:.043;
+  d.speed=signOf(d.speed)*min(ab,Math.hypot(forward,side))*(d.track.seventh?1-.35*ease(1,14,closing):clamp(.965-.025*closing,.49,.95));
+  d.stun=closing>7?.14:d.track.seventh&&closing<4?0:.043;
   d.driftGrip*=.42
  }
  if(pinned){
-  d.speed*=Math.exp(-dt*(.45+.64*pressure+.096*closing));
+  d.speed*=Math.exp(-dt*(.45+.64*pressure+.096*closing)*(d.track.seventh?ease(0,6,closing+pressure*4):1));
   d.tipSpeed-=sg*dt*(5+43*d.wallLoad)*sat(ab/12)
  }
  return false
@@ -1883,6 +1981,67 @@ function updateTumble(d,dt){
   }
  }
  if(c.age>1.49||d.rollLift< -12){d.speed=0;d.stranded=true;d.events.push(['stranded'])}
+}
+
+// The hairpin is one uninterrupted bank. The two curves only measure progress.
+// Integrate in metres across and up the bank. Either exit can be reached from
+// either side of the red pillar. A change of progress curve preserves bearing.
+function sevenOnBank(d,x,l){
+ if(abs(x)>6)d.track=sevenSide(x);
+ const coords=bankCoordinates(d.track.seventh,x,l);
+ d.s=coords.s;d.x=coords.x;
+ return d.track.sample(d.s)
+}
+function sevenBankMove(d,q,forward,lateral,dt){
+ const f=d.track.seventh,oldX=d.x,h=q.h;
+ const here=q.kind==='bend7',base=here?q.flat[0]:q.p[0];
+ const reach=here?q.flat[2]:q.s<f.turn?q.s-f.turn:f.turnEnd-q.s;
+ const x=base+cos(h)*(oldX+lateral*dt)+sin(h)*forward;
+ const l=reach-sin(h)*(oldX+lateral*dt)+cos(h)*forward;
+ // The only inner obstacles are the two actual rail ends at the foot
+ // of the bank. Test the car in its own frame, not a circle around each end.
+ const dx=signOf(x)*sevenSlab.half-x,angle=h+d.heading;
+ if(abs(l)<3&&abs(dx)<3&&abs(dx*cos(angle)+l*sin(angle))<1.47&&abs(dx*sin(angle)-l*cos(angle))<1.91){
+  d.s=q.s;return {b:q,oldX,lateral,divider:true}
+ }
+ const b=sevenOnBank(d,x,l);
+ d.slip=atan2(sin(h+d.slip-b.h),cos(h+d.slip-b.h));d.heading=d.slip+d.beta;
+ return {b,oldX,lateral}
+}
+function sevenClearContact(d){
+ d.wallLoad=0;d.wallContact=false;d.wallSide=0
+}
+function sevenBankRail(d,q,b,dt){
+ const x=b.flat[0]+d.x*cos(b.h),l=b.flat[2]-d.x*sin(b.h);
+ const h=b.h+d.heading,sideGap=sevenSlab.span-abs(x)-carExtent(h);
+ const endGap=bankEdge*summerTile-l-carExtent(h+PI/2);
+ if(min(sideGap,endGap)>0){sevenClearContact(d);return false}
+ // Resolve the impulse in the straight rail's coordinates. In particular
+ // rotation of the reference curve cannot generate any closing velocity.
+ const end=endGap<sideGap,limit=end?bankEdge*summerTile:sevenSlab.span;
+ const tangent=end?-PI/2:0,reverse=cos(h-tangent)<0;
+ const sign=reverse?-1:1,axis=tangent+(reverse?PI:0);
+ d.x=sign*(end?l:x);d.slip+=b.h-axis;d.heading=d.slip+d.beta;
+ const roll=railImpact(d,q,b,d.speed*sin(d.slip),dt,signOf(d.x)||1,limit,limit);
+ const corrected=d.x*sign;
+ const at=sevenOnBank(d,end?x:corrected,end?corrected:l);
+ d.slip=atan2(sin(axis+d.slip-at.h),cos(axis+d.slip-at.h));
+ d.heading=d.slip+d.beta;
+ if(roll)d.tumble.bearing=at.h+d.slip;
+ return roll
+}
+function sevenOpening(d,b){
+ const f=d.track.seventh,G=summerTile,s=d.s;
+ // Keep the shared deck open to both directions. The openings are
+ // tested only at the faces of the visible structures.
+ const x=abs(b.p[0]+b.r[0]*d.x),edge=x+carExtent(d.heading);
+ const nose=1.75*abs(cos(d.heading))+1.27*abs(sin(d.heading));
+ if(s>=f.block-nose&&s<=f.block+1.91&&edge>sevenSlab.half)return 'Move inside the loop';
+ if(abs(s-f.divider)<nose||abs(s-f.cross)<nose){
+  if(x-carExtent(d.heading)<2*G)return 'Pass either side'
+ }
+ if(abs(s-f.bridge)<nose&&edge>2*G)return 'Use the center opening';
+ return ''
 }
 
 // Single-pass, flat-shaded WebGL2 renderer with a separate directional depth pass.
@@ -3431,6 +3590,7 @@ function seventhScenery(m,r,small=false){
    if(b.kind==='bend7'||b.kind==='tube7'||a.s===b.s||s>=f.out&&s<f.offset-25.5||s>=f.cross&&s<f.mid)continue;
    if(mirror&&(s<f.turn||s>f.out))continue;
    let l=-a.outer,w=a.width,u=-b.outer,v=b.width;
+   if(a.s===f.divider){l=-2*G;w=2*G}
    if(s>=f.dive&&s<f.rollout){
     const t=s>=f.top&&s<f.high||s>=f.split&&s<f.bottom;
     if(t){
@@ -3465,13 +3625,19 @@ function seventhScenery(m,r,small=false){
  // One bridge with three mouths. The two low loop returns frame the
  // inbound straight. The negative space between them is drivable.
  for(let j=0;j<2;j++){
-  const z=j?31.8:14,t=j?34:31.8,w=(j?14:6)*G;
+  const z=j?sevenSlab.front:14,t=j?34:sevenSlab.front,w=j?sevenSlab.span:sevenSlab.half;
   ribbon(at(0,40,z),at(0,40,t),-w,w,-w,w,'deck',0,!j,!j)
  }
  for(let sg of [-1,1]){
-  box(sg*10,41.67,31.55,7.96,3.47,.45,blue);
+  box(sg*10,41.67,sevenSlab.front-.225,8,3.47,.45,blue);
   panel(at(sg*10,41.33,31.85,PI),27.2,5.48,sg);
   panel(at(sg*4,42.74,30.06),15.78,4.5,-sg);
+  if(!small){
+   // Mark the two inbound lanes and the center opening on the ground.
+   box(sg*4,40.014,33.90,3.96,.014,.10,orange,3);
+   box(sg*1.95,40.014,32.24,.06,.014,3.51,mint,3);
+   box(6*sg,31.14,50,.11,.28,.11,gold,3)
+  }
  }
  for(let sg of [-1,1]){
   const d=sevenSide(sg);
@@ -3740,17 +3906,27 @@ function bodyPose(r,s,x,heading,height,tilt,tip,lift){
 const blendFields=['s','x','speed','spin','steer','heading','slip','rise','tilt','tip','rollLift','beta','ride','sliding','yawSpeed','kick'];
 function saveFrame(d){
  let p=d.prevFrame||(d.prevFrame={});
+ if(d.track.seventh)p.branch=d.track.seventh.side;
  for(let k of blendFields)p[k]=d[k]
 }
 function drawnFrame(d,fraction){
- let prev=d.prevFrame;if(!prev||abs(prev.s-d.s)>3)return d;
+ let prev=d.prevFrame;if(!prev)return d;
+ const f=d.track.seventh;
+ const frame=f&&sevenBlend(f,prev.s,prev.x,prev.branch,d.s,d.x,f.side,fraction);
+ if(f?!frame:abs(prev.s-d.s)>3)return d;
  let view=Object.create(d);
  for(let k of blendFields){
   let v=d[k],w=prev[k];
   if(k==='heading'||k==='slip')v=w+shortArc(v-w);
   view[k]=lerp(w,v,fraction)
  }
- if(d.track.seventh)view.x=blendSevenX(prev.x,d.x,view.s,fraction,d.track.seventh.exit);
+ if(frame){
+  view.s=frame.s;view.x=frame.x;
+  if(frame.bearing){
+   view.heading=frame.bearing(prev.heading,d.heading);
+   view.slip=frame.bearing(prev.slip,d.slip)
+  }
+ }
  return view
 }
 function shortArc(a){return atan2(sin(a),cos(a))}
@@ -4595,13 +4771,13 @@ function nextNote(){
   const center=(x=run.x)=>abs(x)<3?'':side(-x);
   const outside=(d)=>({d,side:'',label:abs(run.x)>2*G+1.8?'Hold your lane':'Move outside',hot:d<42&&abs(run.x)<10.4});
   if(s<f.pier)note={side:'',label:'Left or right',d:f.pier-s};
-  else if(s<f.turn)note={side:side(s<f.pick+4?run.x:f.side),label:v>34?'Brake':'Hairpin',hot:v>34,d:f.turn-s};
-  else if(s<r.cps[0]-14)note={side:side(f.side),label:'Turn back',d:-1};
+  else if(s<f.turn)note={side:'',label:v>34?'Brake':'Either gate',hot:v>34,d:f.turn-s};
+  else if(s<r.cps[0]-14)note={side:abs(deckPoint(r.sample(s),run.x)[0])>6?side(f.side):'',label:'Turn back',d:-1};
   else if(s<f.rise+7)note={side:'',label:v<32?'Accelerate':'Outer lane',hot:v<32,d:f.loop-s};
   else if(s<f.narrow)note={side:run.x*f.side>6?'':side(f.side),label:run.x*f.side>6?'Hold your lane':'Move inward',d:f.narrow-s};
   else if(s<f.offset-8)note={side:side(-f.side),label:v>41?'Brake':'Offset',hot:v>41,d:f.offset-s};
   else if(s>f.sky-42&&s<r.cps[1]+31)note={side:side(f.side),label:'Hairpin',d:f.sky-s};
-  else if(s>f.cross-11&&s<f.mid)note={side:center(deckPoint(r.sample(s),run.x)[0]),label:'Center lane',d:f.mid-s};
+  else if(s>f.cross-11&&s<f.bridge)note={side:center(deckPoint(r.sample(s),run.x)[0]),label:'Center lane',d:f.bridge-s};
   else if(s>f.mid&&s<f.wall+86)note={side:'',label:v<34?'Accelerate':'Wall climb',d:f.wall-s};
   else if(s>=f.wall+86&&s<f.tube+16)note={side:'',label:'Pick a wall',d:f.tube-s};
   else if(s>=f.tube+16&&s<f.exit){
@@ -4696,7 +4872,7 @@ function help(){
  let controls=[['Accelerate','W','↑'],['Steer','A','D','←','→'],['Brake / reverse','S','↓'],driftRow,['Respawn','R'],['Restart track','T'],['Camera','C'],['Pause','Space']];
  let html=controls.map(([name,...buttons])=>'<div class="setting">'+name+'<span>'+buttons.map(k=>'<kbd>'+k+'</kbd>').join(' ')+'</span></div>').join('');
  if(usesGripModel(selected))html+='<p class="technique">Steer and hold S or ↓ to drift. Stay on the gas to carry speed. Release the brake and countersteer to straighten out.</p>';
- if(selected===6)html+='<p class="technique">Pass the red pillar on either side and turn back on that side. Steer inward at the top of the loop. After the rooftop hairpin, pass through the middle. Ride either tunnel wall to the floor. On the drop, go outside, through the middle, then outside again.</p>';
+ if(selected===6)html+='<p class="technique">Pass either side of the red pillar. Turn left or right on the bank toward either checkpoint gate. Steer inward at the top of the loop. After the rooftop hairpin, pass through the middle. Ride either tunnel wall to the floor. On the drop, go outside, through the middle, then outside again.</p>';
  if(selected===5)html+='<p class="technique">Brake before the first hairpin. After checkpoint 3, steer left down the bank, then right under the bridge. Line up the jump just beyond checkpoint 5. Enter the loop in the middle, move to either side on the climb, then return to the center after checkpoint 9.</p>';
  if(selected===4)html+='<p class="technique">Take either ramp, then aim for the left gate. Stay low on the first bank and climb toward the second opening. After checkpoint 6, exit the hairpin and climb the right wall between the yellow lines. Steer left after the opening.</p>';
  if(selected===3)html+='<p class="technique">Carry 180 km/h up the jump. Brake before the end of the bridge. After checkpoint 4, take the left turn, cross from the right bank to the left, then aim right for the finish lane.</p>';

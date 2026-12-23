@@ -340,8 +340,7 @@ const courses=[
  ['Winter 1',1,0,'high line'],
  ['Winter 2',1,1,'glacier'],
  ['Winter 3',1,2,'vault'],
- ['Avalanche',1,1,
-  'S51 R65:53 S31 U110:39 L147:36 S36 C S33 H-247:49:25 S33 B J63:2.6:4.6 S60 R110:46 S26 C S40 D148:46 T85 R134:43 S32 E-67:54 S40 C S33 N115:4 S14 L98:43 R83:43 S32 C S33 B J69:-3.4:4.4 S41 W145:60:83 S35 D80:15 L117:34 S56'],
+ ['Winter 4',1,2,'spire'],
  ['Whiteout',1,2,
   'S44 L57:55 R98:44 S33 B V33 S44 C S24 R81:45 F140 L146:33 S39 U113:30 S29 W169:59:86 S40 C S46 E-93:46 N114:3.8 S25 R85:41 D119:29 S42 B J71:3.4:4.4 S37 C T101 S32 O202 R136:37 S46 C S52 B V-27 S38 W-144:62:86 S42 R110:32 L65:43 S55'],
  ['Dust Bowl',2,0,
@@ -811,6 +810,47 @@ function glacierPlan(){
  };
  return f
 }
+function iceMesh(f){
+ f.rails=[];f.panels=[];
+ const cells=new Map();
+ f.nearby=p=>cells.get(floor(p[0]/32)*1024+floor(p[2]/32))||[];
+ let surface,phase,part;
+ function region(fn,b,p){surface=fn;phase=b;part=p}
+ function panel(a,b,c,d){
+  const corners=[a,b,c,d].map(([x,z])=>surface(x,z,part));
+  const surfacePanel={corners,phase};
+  f.panels.push(surfacePanel);
+  // Bound each panel once for the chase camera on curved surfaces.
+  const xs=corners.map(q=>q.p[0]),zs=corners.map(q=>q.p[2]);
+  for(let i=floor((min(...xs)-19)/32);i<=floor((max(...xs)+19)/32);i++)
+   for(let j=floor((min(...zs)-19)/32);j<=floor((max(...zs)+19)/32);j++){
+    const key=i*1024+j;
+    if(!cells.has(key))cells.set(key,[]);
+    cells.get(key).push(surfacePanel)
+   }
+ }
+ function rect(x,b,z,d,n=1,m=1){
+  for(let i=0;i<n;i++)for(let j=0;j<m;j++){
+   const l=lerp(x,b,i/n),r=lerp(x,b,(i+1)/n),a=lerp(z,d,j/m),h=lerp(z,d,(j+1)/m);
+   panel([l,a],[r,a],[r,h],[l,h])
+  }
+ }
+ function rail(k,p,miss='',ring=false){
+  for(let i=1;i<p.length;i++){
+   const [x,z]=p[i-1],[b,d]=p[i],dx=b-x,dz=d-z,n=Math.hypot(dx,dz);
+   f.rails.push({x,z,b,d,dx:dx/n,dz:dz/n,n,inside:k,phase,surface,part,open:miss,ring})
+  }
+ }
+ function curve(fn,n){
+  const a=[],b=[];
+  for(let i=0;i<=n;i++){
+   a.push(fn(i/n,-2));b.push(fn(i/n,2));
+   if(i)panel(a[i-1],b[i-1],b[i],a[i])
+  }
+  rail(1,a);rail(-1,b)
+ }
+ return {region,rect,rail,panel,curve}
+}
 // Winter 3, adapted from Kodub's supplied grid. Develop the two wall
 // transfers and the bank into metres. The reference line measures progress
 // only. The tyres can cross it without any change to their world bearing.
@@ -824,7 +864,7 @@ function vaultPlan(){
  const exit=along(22),west=exit+carve*G,home=x=>west+(18-D-x)*G;
  const corner=home(-62),turnEnd=corner+arc*G,tube=z=>turnEnd+(z-6)*G;
  const lip=tube(90),finish=tube(136),gates=[at(24),at(104),ret(80),home(16),home(-12)];
- const f={third:true,rails:[],panels:[],at,hair,back,ret,elbow,east,ramp,bank,apex,along,exit,west,home,corner,turnEnd,tube,lip,finish,start,gates,cut,cap,D,drops:[lip]};
+ const f={third:true,at,hair,back,ret,elbow,east,ramp,bank,apex,along,exit,west,home,corner,turnEnd,tube,lip,finish,start,gates,cut,cap,D,drops:[lip]};
  // First transfer. The lower wall continues six levels below the upper
  // entry. The two longitudinal coordinates match on the vertical strip.
  function wall(u,v,part){
@@ -861,35 +901,7 @@ function vaultPlan(){
   return axes(gridPoint(-l,6+4*(1-c)+max(0,-6-t-arc),6+max(0,t+6)-4*s),X,[0,c,s],[0,-s,c])
  }
  Object.assign(f,{wall,flat,slope,vault,wrap,loc});
- const cells=new Map();
- f.nearby=p=>cells.get(floor(p[0]/32)*1024+floor(p[2]/32))||[];
- let surface,phase,part;
- function region(fn,b,p){surface=fn;phase=b;part=p}
- function panel(a,b,c,d){
-  const corners=[a,b,c,d].map(([x,z])=>surface(x,z,part));
-  const surfacePanel={corners,phase};
-  f.panels.push(surfacePanel);
-  // Bound each panel once for the chase camera on the curved tube.
-  const xs=corners.map(q=>q.p[0]),zs=corners.map(q=>q.p[2]);
-  for(let i=floor((min(...xs)-19)/32);i<=floor((max(...xs)+19)/32);i++)
-   for(let j=floor((min(...zs)-19)/32);j<=floor((max(...zs)+19)/32);j++){
-    const key=i*1024+j;
-    if(!cells.has(key))cells.set(key,[]);
-    cells.get(key).push(surfacePanel)
-   }
- }
- function rect(x,b,z,d,n=1,m=1){
-  for(let i=0;i<n;i++)for(let j=0;j<m;j++){
-   const l=lerp(x,b,i/n),r=lerp(x,b,(i+1)/n),a=lerp(z,d,j/m),h=lerp(z,d,(j+1)/m);
-   panel([l,a],[r,a],[r,h],[l,h])
-  }
- }
- function rail(k,p,miss='',ring=false){
-  for(let i=1;i<p.length;i++){
-   const [x,z]=p[i-1],[b,d]=p[i],dx=b-x,dz=d-z,n=Math.hypot(dx,dz);
-   f.rails.push({x,z,b,d,dx:dx/n,dz:dz/n,n,inside:k,phase,surface,part,open:miss,ring})
-  }
- }
+ const {region,rect,rail,panel,curve}=iceMesh(f);
  const left=-8-arc,top=left-3,base=left+6;
  region(wall,0,0);
  rect(-8,-4,-36,26,1,10);rect(-8,-4,26,50,1,4);
@@ -911,14 +923,6 @@ function vaultPlan(){
  rail(-1,[[base,74],[2,74],[2,102]]);
  region(flat,0);
  rect(-2,2,102,118);rail(1,[[-2,102],[-2,118]]);rail(-1,[[2,102],[2,118]]);
- function curve(fn,n){
-  const a=[],b=[];
-  for(let i=0;i<=n;i++){
-   a.push(fn(i/n,-2));b.push(fn(i/n,2));
-   if(i)panel(a[i-1],b[i-1],b[i],a[i])
-  }
-  rail(1,a);rail(-1,b)
- }
  curve((t,k)=>[-10+(10+k)*cos(PI*t),118+(10+k)*sin(PI*t)],80);
  // The paired offsets are four opposite, tangent radius-ten arcs.
  const angle=Math.atan2(3,4);
@@ -1054,6 +1058,177 @@ function vaultPlan(){
    }
   }
   const q={s,h,flat:[x*G,0,z*G],k:0,grade:0,bank:0,width:w*G,outer:o*G,kind:'ice',surface:fn,phase};
+  return Object.assign(q,winterPose(q,0))
+ };
+ return f
+}
+// Winter 4. Measure steering and tyre travel on the unfolded surfaces.
+// In the second half +u points along +Z, +v along -X. The first wall
+// corner rotates the road itself without turning the wheels for the player.
+function spirePlan(){
+ const H=PI/2,G=summerTile,arc=4*H,F=frostScale;
+ const start=4*G,bend=14*G,straight=bend+18*H*G,at=z=>straight+(z+2)*G;
+ const wrap=at(66),K=66+arc+14,west=x=>at(K-x);
+ // Length along the curved transition between the 1:2 ramp and the wall.
+ const length=t=>2*t*Math.hypot(1,2*t)+Math.asinh(2*t);
+ const shoulder=2+frostArc+8*F,base=shoulder+length(1),top=base+8;
+ const level=base-arc,U=z=>level+z-66,V=x=>K-x;
+ const z0=66+arc+4-21,drop=west(-9),out=drop+21*H*G;
+ const back=z=>out+(z0-z)*G,lip=back(26),land=back(18);
+ const middle=V(-30),bottom=middle-4*F,offset=bottom-frostArc-22;
+ const E=x=>offset-x,bank=back(-26),east=bank+18*H*G,home=x=>east+(x+12)*G;
+ const climb=home(66),up=y=>climb+(arc+y-4)*G,finish=up(22);
+ const gates=[at(8),west(4),back(40),home(20)];
+ const f={fourth:true,restartSpeed:{2:32,3:34},start,bend,straight,at,wrap,west,drop,out,back,lip,land,bank,east,home,climb,up,finish,gates,base,top,level,U,V,E,middle,shoulder};
+ const flat=(u,v)=>axes(gridPoint(u,0,v));
+ function entry(u,v){
+  if(u<=2)return flat(u,v);
+  if(u<=shoulder){
+   const [x,y,c,s]=frostGrade(u-2,18);
+   return axes(gridPoint(2+x,y,v),[c,s,0],[-s,c,0],Z)
+  }
+  if(u>=base)return axes(gridPoint(18,9+u-base,v),Y,[-1,0,0],Z);
+  let t=(base-u)/(base-shoulder);
+  for(let i=0;i<4;i++)t-=(length(t)-(base-u))/(4*Math.hypot(1,2*t));
+  const n=Math.hypot(1,2*t),c=2*t/n,s=1/n;
+  return axes(gridPoint(18-4*t*t,9-4*t,v),[c,s,0],[-s,c,0],Z)
+ }
+ // Join the vertical quarter-turn to the return wall and its lower apron.
+ function shelf(u,v){
+  if(v<66+arc){
+   const t=clamp((v-66)/4,0,H),c=cos(t),s=sin(t);
+   return axes(gridPoint(14+4*c,9+u-base,66+4*s),Y,[-c,0,-s],[-s,0,c])
+  }
+  const t=clamp((u-level)/4,0,H),c=cos(t),s=sin(t);
+  return axes(gridPoint(K-v,9-4*c+max(0,u-base),66+4*s+min(0,u-level)),[0,s,c],[0,c,-s],[-1,0,0])
+ }
+ // The landing deck slopes across the line of flight. Develop distances
+ // at the actual bank angle. In the air preserve the horizontal velocity.
+ const stretch=u=>lerp(1,F,ease(U(26),U(18),u));
+ function landing(u,v){
+  const z=u-U(0);
+  if(z>18){
+   const a=ease(26,18,z),l=(v-middle)/stretch(u),t=Math.atan(.5)*a;
+   return axes(gridPoint(-30-l,5+a*(.5*l-2),z),Z,[sin(t),cos(t),0],[-cos(t),sin(t),0])
+  }
+  if(v<E(66)){
+   const l=E(66)-v,t=min(H,l/4),s=sin(t),c=cos(t);
+   return axes(gridPoint(66+4*s,4-4*c+max(0,l-arc),z),Z,[-s,c,0],[-c,-s,0])
+  }
+  const [d,y,c,s]=frostGrade(v-E(-22),18);
+  return axes(gridPoint(-22-d,y,z),Z,[s,c,0],[-c,s,0])
+ }
+ Object.assign(f,{entry,flat,shelf,landing,stretch});
+ const {region,rect,rail,panel,curve}=iceMesh(f);
+ region(flat,0);
+ rect(-32,-18,-22,-18,3);
+ rail(1,[[-32,-18],[-18,-18]]);rail(-1,[[-32,-22],[-18,-22]]);
+ curve((t,k)=>[-18+(18+k)*sin(t*H),-2-(18+k)*cos(t*H)],66);
+ rect(-2,2,-2,22,1,5);
+ rail(1,[[-2,-2],[-2,22]]);rail(-1,[[2,-2],[2,22]]);
+ region(entry,1);
+ rect(-2,2,22,58,1,6);rect(2,2+frostArc,22,58,16,5);
+ rect(2+frostArc,shoulder,22,58,3,6);rect(shoulder,base,22,58,28,6);
+ rect(base,top,22,66,2,8);
+ rail(1,[[-2,22],[-2,58]]);
+ rail(-1,[[2,22],[top,22],[top,66]],'Over the wall');
+ rail(1,[[-2,58],[base,58],[base,66]],'Climb the right wall');
+ region(shelf,2);
+ rect(base,top,66,66+arc,2,32);rect(base,top,66+arc,V(-34),2,9);
+ rail(-1,[[top,66],[top,V(-34)]],'Over the wall');
+ rail(1,[[base,66],[base,V(-6)]],'Hold the wall');
+ rect(level,base,V(-6),V(-34),28,5);
+ rect(U(62),level,V(-6),V(-34),2,5);
+ panel([U(42),V(-26)],[U(62),V(-6)],[U(62),V(-26)],[U(42),V(-26)]);
+ rect(U(42),U(62),V(-26),V(-34),4,2);
+ rect(U(26),U(42),V(-26),V(-34),3,2);
+ rail(1,[[base,V(-6)],[U(62),V(-6)],[U(42),V(-26)],[U(26),V(-26)]],'Missed the apron');
+ rail(-1,[[top,V(-34)],[U(26),V(-34)]]);
+ // The 8-unit gap has no deck. The outer snow wall continues across it.
+ region(landing,3);
+ const rim=middle+4*F;
+ rect(U(-50),U(18),bottom,rim,12,3);
+ rect(U(-50),U(-26),E(-22),bottom,4,18);
+ rail(-1,[[U(18),rim],[U(-50),rim],[U(-50),E(-22)]]);
+ rail(1,[[U(18),bottom],[U(-26),bottom],[U(-26),E(-22)]],'Off the bank');
+ const pt=(x,z)=>[U(z),E(x)];
+ panel(pt(-22,-38),pt(-22,-26),pt(-10,-38),pt(-10,-38));
+ const bounds=[[-22,-50,-38],[10,-50,-38],[18,-50,-46],[22,-50,-46],[30,-50,-38],[58,-50,-38],[62,-46,-42],[66,-46,-42]];
+ for(let i=1;i<bounds.length;i++){
+  const [x,l,h]=bounds[i-1],[b,L,B]=bounds[i];
+  const n=Math.ceil((b-x)/6);
+  for(let j=0;j<n;j++){
+   const a=t=>pt(lerp(x,b,t/n),lerp(l,L,t/n)),d=t=>pt(lerp(x,b,t/n),lerp(h,B,t/n));
+   panel(a(j),d(j),d(j+1),a(j+1))
+  }
+ }
+ rail(1,[pt(-22,-26),pt(-10,-38),...bounds.slice(1).map(([x,l,h])=>pt(x,h))]);
+ rail(-1,bounds.map(([x,l])=>pt(x,l)));
+ rect(U(-46),U(-42),E(66)-arc,E(66),1,30);rect(U(-46),U(-42),E(66)-arc-20,E(66)-arc,1,5);
+ for(let k of [-1,1])rail(k,[pt(66,-44+2*k),pt(66+arc+20,-44+2*k)]);
+ const limits=[[-Infinity,at(22)+6],[at(22)-6,wrap+6],[wrap-6,lip+3],[land-2,Infinity]];
+ f.active=(e,s)=>s>=limits[e.phase][0]&&s<=limits[e.phase][1];
+ // Invert each straight or radial slice in its own part of the folded map.
+ f.distance=(u,v,s)=>{
+  if(s<at(12)){
+   if(u< -18)return (u+32)*G;
+   if(v< -2)return bend+18*G*atan2(u+18,-2-v)
+  }
+  if(s<back(34)){
+   if(v<=V(-9))return at(v);
+   if(u>U(z0))return drop+21*G*atan2(v-V(-9),u-U(z0));
+   return back(u-U(0))
+  }
+  if(u>U(-26))return back(u-U(0));
+  return v>E(-12)?bank+18*G*atan2(U(-26)-u,v-E(-12)):home(offset-v)
+ };
+ // Widths on the two broad corners come from the actual outside walls
+ // and diagonal inner edges. There are no hidden lane restrictions.
+ f.sample=s=>{
+  let u,v,h=0,w=2,o=2,fn=flat,phase=0;
+  if(s<bend){u=s/G-32;v=-20;h=H}
+  else if(s<straight){
+   const t=(s-bend)/(18*G);
+   u=-18+18*sin(t);v=-2-18*cos(t);h=H-t
+  }else if(s<drop){
+   v=(s-straight)/G-2;
+   if(v<22){u=0}
+   else{
+    u=(base+4)*ease(22,58,v);o=u-(v<58?-2:base);w=top-u;
+    if(v>=V(-6))o=u-U(68+K-v);
+    phase=v<66?1:2;fn=phase===1?entry:shelf
+   }
+  }else if(s<out){
+   phase=2;fn=shelf;
+   const t=(s-drop)/(21*G),c=cos(t),a=sin(t);
+   u=U(z0)+21*c;v=V(-9)+21*a;h=-t;
+   w=min(25/max(.001,c),25/max(.001,a))-21;
+   o=21-(59-z0)/(c+a)
+  }else if(s<bank){
+   h=-H;const z=z0-(s-out)/G;
+   u=U(z);v=middle;
+   if(s<lip){phase=2;fn=shelf;w=4;o=max(4,z-38)}
+   else{
+    phase=3;fn=landing;
+    v=lerp(middle,E(-12)+18,ease(-6,-26,z));
+    w=middle+4*stretch(u)-v;o=v-middle+4*stretch(u)
+   }
+  }else if(s<east){
+   const t=(s-bank)/(18*G),c=cos(t),a=sin(t);
+   phase=3;fn=landing;h=-H-t;u=U(-26)-18*a;v=E(-12)+18*c;
+   w=min(24/max(.001,a),(rim-E(-12))/max(.001,c))-18;
+   o=18-10/(a+c)
+  }else{
+   phase=3;fn=landing;h=-PI;
+   const x=(s-east)/G-12;
+   v=E(x);
+   const z=-44-4*ease(-9,18,x)+4*ease(22,53,x);
+   u=U(z);
+   const pinch=clamp(8-abs(x-20)+2,0,8),last=clamp(x-58,0,4);
+   w=z+50-last;o=-38-pinch-last-z
+  }
+  const q={s,h,flat:[u*G,0,v*G],phase,k:0,grade:0,bank:0,width:w*G,outer:o*G,kind:'ice',surface:fn};
+  if(s>=lip&&s<back(-21))q.bankLanding=true;
   return Object.assign(q,winterPose(q,0))
  };
  return f
@@ -1827,6 +2002,26 @@ function buildRoute(def,branch=1){
   for(const [s,end,sg] of [[hair,back,-1],[elbow,east,-1],[bank,apex,1],[exit,west,1]])
    turns.push({s,end,sg,radius:10*G,angle:(end-s)/(10*G)})
  }
+ function winterFour(){
+  const G=summerTile,f=winter=spirePlan();
+  const {bend,straight,at,west,wrap,drop,out,back,lip,land,bank,east,home,climb,up}=f;
+  start=f.start;finish=f.finish;cps.push(...f.gates);
+  gaps.push({s:lip,end:land,base:16,rise:5*G,gravity:32,slope:0,offset:0,runup:0,banked:true});
+  const marks=[['grid',start],['left',bend],['straight',straight],['first gate',cps[0]],['wall entry',at(22)],
+   ['end of ramp',at(58)],['corner',wrap],['wall',west(14)],['second gate',cps[1]],['apron',west(-6)],
+   ['drop',drop],['exit',out],['third gate',cps[2]],['takeoff',lip],['landing',land],
+   ['bank exit',bank],['underpass',east],['fourth gate',cps[3]],['funnel',home(58)],['vertical',climb],
+   ['tower',up(4)],['finish',finish],['runoff',up(24)]];
+  points.push(f.sample(0));
+  for(const [name,end] of marks){
+   const n=Math.ceil((end-tally)/.86);
+   parts.push([name,tally,end]);
+   for(let i=1;i<=n;i++)points.push(f.sample(lerp(tally,end,i/n)));
+   tally=end
+  }
+  for(const [s,end,radius] of [[bend,straight,18],[drop,out,21],[bank,east,18]])
+   turns.push({s,end,sg:-1,radius:radius*G,angle:PI/2})
+ }
  function summerSeven(sg){
   const G=summerTile,H=PI/2,pt=gridPoint;
   const f=seventh={side:sg};
@@ -1936,7 +2131,7 @@ function buildRoute(def,branch=1){
   span('finish',4,t=>[0,0,-8-4*t,3*PI]);finish=tally;
   span('runoff',5,t=>[0,0,-12-5*t,3*PI])
  }
- if(def.id===0)summerOne();else if(def.id===1)summerTwo();else if(def.id===2)summerThree();else if(def.id===3)summerFour();else if(def.id===4)summerFive();else if(def.id===5)summerSix();else if(def.id===6)summerSeven(branch);else if(def.id===7)winterOne();else if(def.id===8)winterTwo();else if(def.id===9)winterThree();else{
+ if(def.id===0)summerOne();else if(def.id===1)summerTwo();else if(def.id===2)summerThree();else if(def.id===3)summerFour();else if(def.id===4)summerFive();else if(def.id===5)summerSix();else if(def.id===6)summerSeven(branch);else if(def.id===7)winterOne();else if(def.id===8)winterTwo();else if(def.id===9)winterThree();else if(def.id===10)winterFour();else{
  push([0,16,-27],0); line(27); start=tally;
  for(let token of def.plan.split(' ')){
   let type=token[0],[a,b,c]=token.slice(1).split(':').map(Number),base=tally,origin=at,hd=heading,vec=dir(hd),rgt=side(hd);
@@ -2038,7 +2233,7 @@ function sevenSide(side){return side<0?leftSeven:routes[6]}
 // Road-space dynamics. Integrate position, yaw, slip and vertical flight at 120 Hz.
 const step=1/120, signOf=Math.sign;
 // Opt in by course so the same controls, physics and camera always travel together.
-const usesGripModel=id=>(id>=0&&id<=9)||id===16;
+const usesGripModel=id=>(id>=0&&id<=10)||id===16;
 function curveLoad(q){
  if(q.kind==='W')return 1-.76*sin(q.bank)**2;
  if(q.kind==='bank')return 1-.27*abs(sin(q.bank));
@@ -2081,7 +2276,9 @@ class Run{
   if(this.tumble){updateTumble(this,dt);return}
   if(this.waiting){
    if(!input.gas&&!input.brake)return;
-   this.waiting=false;this.speed=input.gas&&!input.brake?(r.def.id===0&&this.cp===3?26:22):0
+   // Restart on the wall above stall speed and leave enough run-up for the gap.
+   const launch=r.winter?.restartSpeed?.[this.cp]??(r.def.id===0&&this.cp===3?26:22);
+   this.waiting=false;this.speed=input.gas&&!input.brake?launch:0
   }
   if(this.wreck){
    this.wreck-=dt;this.speed*=.90;this.kick*=.93;
@@ -2287,7 +2484,7 @@ class Run{
    let progress=sat((this.s-jump.g.s)/(jump.g.end-jump.g.s));
    this.x-=jump.g.offset*(progress-jump.progress);jump.progress=progress;
    jump.vy-=jump.g.gravity*dt;jump.y+=jump.vy*dt;
-   this.rise=jump.y-b.p[1];this.tilt=atan2(jump.vy,max(28,this.speed))*(input.brake?.31:.77);
+   this.rise=jump.y-(jump.g.banked?pipePose(b,this.x).p[1]:b.p[1]);this.tilt=atan2(jump.vy,max(28,this.speed))*(input.brake?.31:.77);
    if(usesGripModel(r.def.id)){
     let align=ease(0,5,this.s-jump.g.s);
     this.tilt=lerp(Math.atan(jump.g.slope),atan2(jump.vy,max(28,this.speed))*(input.brake?.38:.87),align);
@@ -2304,8 +2501,32 @@ class Run{
      }
     }
    }
+   if(jump.g.banked){
+    // The solid wall continues on the high side of the jump. The other
+    // edge is open, so a car can sail clear of the deck and miss it.
+    if(this.s<jump.g.end&&this.x>edge){
+     this.x=edge;
+     this.rise=jump.y-pipePose(b,this.x).p[1];
+     wreck('Hit the snow wall');return
+    }
+    // A sideways takeoff can miss the low edge even at full speed.
+    if(this.s<=jump.g.s||jump.y<4){fall('Missed landing');return}
+    // Test the leading edge before the cockpit gets to the solid face.
+    // Forecast where the tyres will meet the bank on the current trajectory.
+    const left=jump.g.end-this.s;
+    if(left<=1.96&&was<jump.g.end){
+     const t=max(0,left/max(1,this.speed*cos(this.slip)));
+     const dx=this.x/r.winter.stretch(b.flat[0]/summerTile)+t*this.speed*sin(this.slip);
+     const y=jump.y+t*(jump.vy-.5*jump.g.gravity*(t+dt));
+     const wide=abs(dx)*frostScale>4*frostScale*summerTile-.6;
+     if(wide||y<jump.g.base+3*summerTile+.5*dx-.54){
+      fall(wide?'Aim for the bank':'Need more speed');return
+     }
+     if(left<.8)this.rise=max(0,this.rise)
+    }
+   }
    if(this.s>=jump.g.end){
-    if(this.rise<-.54&&!jump.g.down){
+    if(this.rise<-.54&&!jump.g.down&&!jump.g.banked){
      if(jump.g.high){
       this.s=jump.g.end-1.9;this.rise=jump.y-r.sample(this.s).p[1]
      }
@@ -2322,7 +2543,7 @@ class Run{
      this.flight=null;this.rise=0;this.tilt=0;this.kick=.83;this.events.push(['land'])
     }
    }else if(jump.g.down&&jump.y<=jump.g.base){fall('Keep moving');return}
-   else if(!jump.g.high&&jump.y<jump.g.base-.55&&jump.vy<0){fall('Need more speed');return}
+   else if(!jump.g.high&&!jump.g.banked&&jump.y<jump.g.base-.55&&jump.vy<0){fall('Need more speed');return}
   }
   if(b.kind==='W'&&abs(b.bank)>1.16&&this.speed<26){fall('Carry more speed');return}
   if(b.flat&&b.kind!=='tube7'&&pipePose(b,this.x).u[1]<.52&&this.speed<24){fall('Carry more speed');return}
@@ -2338,9 +2559,9 @@ class Run{
  }
 }
 function poseAt(road,s,x,hd=0,height=0,tilt=0){
- let a=road.sample(s);
+ let a=road.sample(s),vertical=a.bankLanding;
  if(a.flat){a=pipePose(a,x);x=0}
- let p=local(a,x,.037+height);
+ let p=vertical?plus(local(a,x,.037),Y,height):local(a,x,.037+height);
  if(a.kind==='gap'||height!==0&&(a.kind==='land'||a.kind==='deck'))a=axes(p,side(a.h),Y,dir(a.h));
  a.p=p;return pitch(yaw(a,hd),tilt)
 }
@@ -2682,7 +2903,7 @@ function winterContact(f,x,z,h,s){
  const G=summerTile,c=cos(h),a=sin(h);
  let best=null;
  for(const e of f.rails){
-  if(f.third?!f.active(e,s):!f.glacier&&((e.upper&&s<f.high)||(!e.upper&&s>f.down)))continue;
+  if(f.active?!f.active(e,s):!f.glacier&&((e.upper&&s<f.high)||(!e.upper&&s>f.down)))continue;
   const v0=e.ring?(e.z+e.d)/2+f.wrap(z-(e.z+e.d)/2):z;
   if(x<min(e.x,e.b)-.6||x>max(e.x,e.b)+.6||v0<min(e.z,e.d)-.6||v0>max(e.z,e.d)+.6)continue;
   const dx=(e.x-x)*G,dz=(e.z-v0)*G,ex=(e.b-x)*G,ez=(e.d-v0)*G;
@@ -2705,6 +2926,11 @@ function winterMove(d,q,forward,lateral,dt){
  const side=oldX+lateral*dt;
  let x=(q.flat[0]+side*c+forward*a)/G,z=(q.flat[2]-side*a+forward*c)/G;
  let heading=q.h+d.slip;
+ if(f.fourth&&(d.flight||q.s<=f.lip&&x<f.U(26))&&q.s>=f.back(28)){
+  // Roll out the slope under the projectile, keeping its world X velocity.
+  const prev=q.flat[0]/G;
+  z=f.middle+(oldX/f.stretch(prev)+lateral*dt)/G*f.stretch(x)
+ }
  let hit=winterContact(f,x,z,heading+d.beta,q.s);
  let roll=false,miss='';
  if(!hit)clearGripContact(d);
@@ -2751,6 +2977,7 @@ function winterMove(d,q,forward,lateral,dt){
    d.speed=Math.hypot(forward/dt,across);
   }
  }
+ if(f.fourth&&d.s>f.lip&&d.s<f.land&&!d.flight&&q.s>f.lip)miss='Missed landing';
  const b=r.sample(d.s);
  d.x=(x*G-b.flat[0])*cos(b.h)-(z*G-b.flat[2])*sin(b.h);
  d.slip=atan2(sin(heading-b.h),cos(heading-b.h));
@@ -3530,7 +3757,7 @@ function trackMesh(rd){
   for(let sg of [-1,1])banner(m,shift(A,(edgeWidth(A,sg)+.485)*sg,-.76,0),6.42,round(s/76)%2===0?pal.accent:dark,sg)
  }
  function arch(s,finish,check,lane=0){
-  let A=at(s),w=A.width,c=finish?(rd.def.id===1?red:gold):check?(rd.def.id<10?gold:mint):0x55ff98;
+  let A=at(s),w=A.width,c=finish?(rd.def.id===1?red:gold):check?(rd.def.id<11?gold:mint):0x55ff98;
   if(rd.winter)w+=.53;
   if(rd.winter?.glacier&&s===rd.cps[1])c=mint;
   if(rd.seventh&&s===rd.cps[0]){
@@ -3571,7 +3798,7 @@ function trackMesh(rd){
    m.box(A,0,.025,0,w*2-.74,.034,.521,c,3)
   }
  }
- if(rd.def.id>9)arch(rd.start+8,false,false);
+ if(rd.def.id>10)arch(rd.start+8,false,false);
  else m.box(at(rd.start+3.65),0,.027,0,11.3,.046,.35,gold,3);
  rd.cps.forEach(s=>arch(s,false,true));arch(rd.finish,true,false);
  for(let sg of [-1,1]){
@@ -4524,13 +4751,13 @@ function winterScenery(m,r,small=false){
  const box=(x,y,z,w,h,d,c,k=0)=>m.box(axes(gridPoint(x,y,z)),0,0,0,G*w,G*h,G*d,c,k);
  const post=(x,y,z,h=0)=>axes(gridPoint(x,y,z),side(h),Y,dir(h));
  for(const {corners} of f.panels){
-  const bank=f.glacier||f.third?corners.some(a=>abs(a.u[0])>.05||abs(a.u[2])>.05):corners.some(a=>a.p[2]>90*G);
+  const bank=f.glacier||f.active?corners.some(a=>abs(a.u[0])>.05||abs(a.u[2])>.05):corners.some(a=>a.p[2]>90*G);
   m.quad(...corners.map(a=>a.p),small?(bank?blue:navy):bank?0x465872:0x515f72,2);
   if(!small)m.quad(...corners.map(a=>local(a,0,-.64)),navy)
  }
  for(const e of f.rails){
   const n=small?max(1,Math.ceil(e.n/2)):Math.ceil(e.n*G/(e.dx?3.9:1.62));
-  const edge=i=>(e.surface||f.surface||winterSurface)(e.x+e.dx*i*e.n/n,e.z+e.dz*i*e.n/n,f.third?e.part:f.glacier?e.level:e.upper);
+  const edge=i=>(e.surface||f.surface||winterSurface)(e.x+e.dx*i*e.n/n,e.z+e.dz*i*e.n/n,f.active?e.part:f.glacier?e.level:e.upper);
   let a=edge(0);
   for(let i=0;i<n;i++){
    const b=edge(i+1),cc=f.glacier?(abs(a.u[0])>.1||e.dz<.01&&e.z>218?gold:sky):e.open?gold:a.p[2]>93*G?gold:sky;
@@ -4552,6 +4779,7 @@ function winterScenery(m,r,small=false){
    a=b
   }
  }
+ if(f.fourth)return spireScenery(m,r,small);
  if(f.third)return vaultScenery(m,r,small);
  if(f.glacier)return glacierScenery(m,r,small);
  if(small){
@@ -4905,8 +5133,8 @@ function glacierScenery(m,r,small){
 
 // Winter 3. Use the collision surfaces for stripes and arrows, so they
 // stay tangent to the curved walls even when seen from the cockpit.
-function vaultScenery(m,r,small){
- const f=r.winter,G=summerTile,H=PI/2,arc=4*H;
+function iceDetails(m,small){
+ const G=summerTile;
  const navy=0x162841,blue=0x1760ab,stone=0x6888a9,ice=0xb7e8ff,sky=0x40e5ff,
   amber=0xff612f,snow=0xf7fcff;
  const A=(x,y,z,h=0)=>axes(gridPoint(x,y,z),side(h),Y,dir(h));
@@ -4942,6 +5170,11 @@ function vaultScenery(m,r,small){
   const line=(t,k)=>local(fn(lerp(p[0],q[0],t/n)+cos(a)*k*w/G,lerp(p[1],q[1],t/n)-sin(a)*k*w/G,part),0,.052);
   for(let j=0;j<n;j++)m.quad(line(j,-.5),line(j,.5),line(j+1,.5),line(j+1,-.5),c,3)
  }
+ return {navy,blue,stone,ice,sky,amber,snow,A,box,wall,board,mark,stripe}
+}
+function vaultScenery(m,r,small){
+ const f=r.winter,G=summerTile,H=PI/2,arc=4*H;
+ const {navy,blue,stone,ice,sky,amber,snow,A,box,wall,board,mark,stripe}=iceDetails(m,small);
  // Square galleries for both passes through the four-way junction.
  for(const k of [-1,1]){
   wall(k<0?-5.94:2.07,k<0?-2.07:5.94,-2,9.93,12.75);
@@ -5135,6 +5368,136 @@ function vaultScenery(m,r,small){
  }
  wall(-69.96,-54.04,114,130,12.85,12.07,navy);
  for(let z of [114,118,122,126,130])box(-62,12,z,8.13,.114,.19,sky,3)
+}
+
+// The wall, apron, bank and vertical run-out come from the same frames
+// used by the tyres. Use the supplied snow blocks for supports and cutouts.
+function spireScenery(m,r,small){
+ const f=r.winter,G=summerTile,H=PI/2,{U,V,E,base,top,level,entry,shelf,landing,flat}=f;
+ const {navy,blue,stone,ice,sky,amber,snow,A,box,wall,board,mark,stripe}=iceDetails(m,small);
+ // Tunnel under the low edge of the landing. Keep the starting grid clear.
+ wall(-25.98,-22.06,-25.96,-22.05,3);
+ wall(-25.98,-22.06,-17.95,18,3);
+ wall(-25.98,-22.06,-22.05,-17.95,3,2.54,blue);
+ wall(-33.99,-26.03,-25.94,-22.05,.67,-3.87,stone);
+ wall(-33.99,-26.03,-17.95,17.99,.67,-3.87,stone);
+ for(let z of [-22.08,-17.92]){
+  const B=roll(A(-29.99,2.66,z),Math.atan(.5));
+  m.box(B,0,0,0,8.85*G,.78,.86,blue);
+  m.box(B,0,-.45,0,8.85*G,.125,.79,sky,3);
+  box(-30,.29,z,8,1.02,.15,navy)
+ }
+ wall(-37.98,-34.08,-50,50,8.94);
+ wall(-37.98,-34.08,50,58,10.84);
+ wall(-37.98,-34.08,58,62,12.68);
+ wall(-37.98,-34.08,62,66,14.68);
+ wall(-37.98,-34.08,66,70,16.64);
+ // Exposed front and inside of the elevated corner.
+ wall(-33.98,-26.02,26,65.9,4.77);
+ const face=(a,b,c=-3.88,tint=stone)=>{
+  const low=q=>[q[0],16+c*G,q[2]];
+  m.quad(a,b,low(b),low(a),tint)
+ };
+ face(gridPoint(-26,4.98,42),gridPoint(-6,4.98,62));
+ face(gridPoint(-6,4.98,62),gridPoint(-6,4.98,66));
+ face(gridPoint(-34,4.99,18),gridPoint(-26,.99,18),-.02,blue);
+
+ // End of the lower ramp. The only continuous path goes around the wall.
+ for(let i=0;i<24;i++){
+  const a=entry(lerp(-2,base,i/24),58).p,b=entry(lerp(-2,base,(i+1)/24),58).p;
+  const high=p=>[p[0],min(16+8.91*G,p[1]+1.8*G),p[2]+.24];
+  m.quad(high(a),high(b),[b[0],-.1,b[2]+.24],[a[0],-.1,a[2]+.24],stone);
+  m.quad(high(a),high(b),plus(high(b),Z,3.2),plus(high(a),Z,3.2),snow)
+ }
+ wall(-5.98,13.94,70.13,73.95,8.72,-3.87,blue);
+ wall(-34,14,70.16,73.95,16.87,16.27,navy);
+ // The diagonal walls track the cutouts on the actual driveable deck.
+ wall(-34,-22,-53.94,-50.06,4.68);
+ wall(-21.99,29.98,-53.95,-50.06,1.14);
+ wall(-22,29.98,-53.94,-50.06,3.89,3.13,stone);
+ wall(30,58,-53.95,-50.06,1.93);
+ wall(-9.93,10,-37.91,-34,2.75);
+ wall(30,58,-37.91,-34,1.94);
+ wall(10,30,-50.01,-34,3.92,3.18,navy);
+ wall(18.06,21.94,-45.96,-37.86,3.23,-3.8,blue);
+ const barrier=(a,b,c,d,h=2.79)=>{
+  const t=atan2(c-a,d-b),B=A((a+c)*.5,0,(b+d)*.5,t),len=Math.hypot(c-a,d-b)*G;
+  m.box(B,0,(h-3.87)*G/2,0,.52,(h+3.87)*G,len,stone);
+  m.box(B,0,h*G,0,.69,.45,len,snow);
+  if(!small)m.box(B,0,1.78,0,.55,.28,len,sky,3)
+ };
+ barrier(-22,-25.9,-10,-37.9);barrier(10,-37.91,18,-45.91,3.15);
+ barrier(22,-45.91,30,-37.91,3.15);
+ for(let k of [-1,1]){
+  barrier(58,-44+6.09*k,62,-44+2.09*k,2.08);
+  box(70.55,10.16,-44+k*3.91,.52,27.66,.64,navy);
+  for(let j=0;j<=20;j+=4)box(70.65,j,-44+3*k,.48,.4,2.4,blue)
+ }
+ box(70.84,13.98,-44,1.3,20,4,blue);
+ if(small)return;
+ // Portal lighting, wall framing and supports for the outside rail.
+ for(let k=-1;k<=1;k+=2){
+  box(-26,1.24,-20+k*2.06,.22,2.5,.22,navy);
+  box(-26.13,1.24,-20+k*2.02,.05,2.44,.075,sky,3);
+  box(70.22,11.11,-44+k*2.15,.2,22.45,.18,sky,3);
+  box(70.24,11,-44+k*3.89,.13,26,.13,ice,3)
+ }
+ for(let x=-20;x<30;x+=4)box(x,2.12,-51.06,.37,2.09,.41,navy);
+ for(let x=-32;x<=12;x+=4)box(x,6.28,70.49,.46,20.23,.48,blue);
+ for(let z=25;z<66;z+=4){
+  box(-2.73,-.73,z,.29,6.2,.39,blue);
+  box(18.46,6.58,z,.56,20.8,.51,blue)
+ }
+ for(let z of [-21.7,-20,-18.3])box(-24,2.49,z,3.81,.089,.098,ice,3);
+ for(let x=11;x<30;x+=4)box(x,3.14,-47.96,.13,.12,3.81,sky,3);
+ for(let z=-44;z<66;z+=8)box(-34.19,6.72,z,.21,3.74,.35,blue);
+ for(let z=28;z<66;z+=8)box(-25.97,2.09,z,.14,5.45,.18,navy);
+ // The vertical seams lead into the wall. The amber band marks the edge
+ // where the apron opens back out, leaving the player's line unrestricted.
+ for(let z=24;z<=56;z+=4)stripe(entry,[2,z],[top,z],.17,ice,75);
+ for(let x=-8;x>=-32;x-=4)stripe(shelf,[level,V(x)],[top,V(x)],.16,ice,50);
+ for(let k of [1.1,6.9]){
+  stripe(entry,[base+k,50],[base+k,66],.24,sky,6);
+  stripe(shelf,[base+k,66],[base+k,V(-6)],.24,sky,42)
+ }
+ for(let x of [-32.35,-27.65]){
+  stripe(shelf,[U(27.2),V(x)],[U(37.8),V(x)],.16,ice);
+  stripe(landing,[U(-23.7),f.middle+(-x-30)*frostScale],[U(17.5),f.middle+(-x-30)*frostScale],.19,ice)
+ }
+ stripe(shelf,[U(26.21),V(-26.2)],[U(26.21),V(-33.8)],.62,gold);
+ stripe(landing,[U(17.8),f.middle-4*frostScale],[U(17.8),f.middle+4*frostScale],.69,sky);
+ for(let x=0;x<8;x++)box(-33.5+x,4.66,25.96,.98,.28,.135,x%2?gold:navy,3);
+ for(let i=0;i<8;i++)box(-33.5+i,.78+(7-i)*.5,18.01,.94,.23,.12,i%2?sky:navy,3);
+ // Trackside direction boards and markings are part of the 3D mesh.
+ board(-4.9,1.15,-18.12,H-.34,-1,10.6);
+ board(2.86,1.16,-6.5,.28,-1,9.3);
+ board(-2.86,1.31,28,0,1,8.25);
+ board(1.87,1.24,57.82,0,1,13.3);
+ board(-33.9,6.41,57.55,-H,-1,11);
+ board(-30.43,6.22,-49.82,PI,-1,12.2);
+ board(9.74,1.49,-36.1,H,1,10);
+ for(let k of [-1,1]){
+  for(let i=0;i<6;i++)box(-33.25+i*1.27,.42,-20+k*2.0,.88,.092,.035,i%3===0?sky:blue,3)
+ }
+ for(let z of [42,50,58]){
+  const p=entry(top-1.5,z);
+  m.box(p,0,.04,0,4.32,.11,5.74,navy);
+  for(let k of [-1,1])mark(entry,top-1.5,z+k*.3,0,sky,1.48)
+ }
+ for(let [x,z] of [[1,25],[4.3,29],[8.6,33],[12.9,37],[17.2,41],[21,46]])
+  mark(entry,x,z,.7,gold,2.57);
+ for(let z of [57,61,65])mark(entry,base+4,z,0,sky,2.84);
+ for(let x of [11,8])mark(shelf,base+4,V(x),0,sky,2.91);
+ for(let [x,u] of [[-3,base+4],[-8,base+3.4],[-13,base+2.3],[-18,base-.6],[-22,level+2],[-26,level-3]])
+  mark(shelf,u,V(x),-.45-clamp((-x-8)/19,0,1)*.71,gold,3.15);
+ for(let z of [34,31,28])mark(shelf,U(z),f.middle,-H,ice,3.73);
+ for(let z of [8,4,-10,-14,-18])mark(landing,U(z),f.middle,-H,ice,3.02);
+ for(let x of [-16,-12,-8,-4])mark(landing,U(-44),E(x),-PI+.12,ice,3.1);
+ for(const [x,z] of [[-28,-29],[-26,-34],[-22,-39]])
+  mark(landing,U(z),E(x),-H-.68,gold,3.7);
+ for(let x of [3,7,11,15])mark(landing,U(-46-(x-3)/6),E(x),-PI+.17,ice,2.64);
+ for(let x of [46,51,56,61,65,69,74,79,84])
+  mark(landing,U(-44),E(x),-PI,x<60?ice:sky,2.85)
 }
 
 let bg,lot,stageZone=-1,stageDirty=true;
@@ -5337,7 +5700,7 @@ function cameraDeck(track,frame){
   if(b.kind==='ice'){
    if(!includedWall)for(const panel of track.winter.nearby?.(frame.p)||track.winter.panels){
     const {upper,corners}=panel;
-    if(track.winter.third&&(!track.winter.active(panel,frame.s)||dot(corners[0].u,frame.u)<.25))continue;
+    if(track.winter.active&&(!track.winter.active(panel,frame.s)||dot(corners[0].u,frame.u)<.25))continue;
     if(track.winter.glacier&&corners.every(a=>a.p[1]>frame.p[1]+7.8))continue;
     if(!track.winter.glacier&&(upper&&frame.s<track.winter.high||!upper&&frame.s>track.winter.down))continue;
     if(corners.every(a=>a.p[0]>frame.p[0]+19)||corners.every(a=>a.p[0]<frame.p[0]-19)||
@@ -5654,13 +6017,13 @@ function gripCamera(d,q,car,dt){
  let zoom=settle(c,'zoom',.611+sp*.102+.04*spread+.039*ease(.42,1.52,d.boost),9,dt);
  const lift=d.rise+d.rollLift*(crash?.96:.48);
  const belowRamp=(d.track.trench||d.track.sixth)&&q.kind==='gap'&&lift<0;
- let pivot=deckPoint(q,d.x,.037+(belowRamp?lift:max(0,lift)));
+ let pivot=q.bankLanding?plus(deckPoint(q,d.x,.037),Y,lift):deckPoint(q,d.x,.037+(belowRamp?lift:max(0,lift)));
  // If the car clears the rail, stop lowering the boom at the lip rather
  // than following the imaginary continuation of a bank underneath the road.
  const edgeDrop=rotatesView(q)?0:max(0,(clamp(d.x,-q.outer,q.width)-d.x)*q.r[1]);
  pivot[1]+=edgeDrop;
  let aligned=frame?yaw(axes(pivot,frame.r,frame.u,frame.f),bearing-q.h):axes(pivot,side(bearing),Y,dir(bearing));
- if(d.track.winter?.third){
+ if(d.track.winter?.active){
   // Smooth the unfolded coordinate frame independently of the steering
   // spring. This stays continuous at both ends of each vertical wall,
   // through the curved wall corner and across the seam of the tube.
@@ -5701,10 +6064,15 @@ if(d.track.winter?.glacier){
  }else{
   dist+=2.05*spread;
   height+=.12*drift+1.6*spread+.08*impact;
-  if(d.track.winter&&!d.track.winter.glacier&&!d.track.winter.third){
+  if(d.track.winter&&!d.track.winter.glacier&&!d.track.winter.active){
    // Ease below the finish before the chase boom reaches its underside.
    const z=d.s/summerTile-4,underpass=ease(36,44,z)*ease(64,58,z);
    height=lerp(height,min(height,max(1.5,2.58-lift)),underpass)
+  }
+  // The sloping return crosses just above the start. Ease the wide
+  // camera down under the low side before its boom reaches the deck.
+  if(d.track.winter?.fourth&&d.s<d.track.winter.bend){
+   height=lerp(min(height,2.85),height,ease(38,58,d.s))
   }
   const ideal=local(base,0,height,-dist);
   let eye=frame?clearObstacles(d,q,ideal,pivot):ideal;
@@ -5766,7 +6134,7 @@ function chaseView(driver,dt,t,replay=null){
  if(!driver.fall&&cameraMode===1||crash)renderedCar=car;
  draws.push(...carCalls(renderedCar,gripModel?clamp(driver.steer-driver.ride*1.38,-1,1):driver.steer,driver.spin));
  addEffects(draws,driver,car,dt);
- if(!driver.fall&&!crash?.vault&&q.kind!=='gap'){
+ if(!driver.fall&&!crash?.vault&&q.kind!=='gap'&&!(q.bankLanding&&driver.s<r.winter.land)){
   let shadow=poseAt(r,driver.s,driver.x,driver.heading);
   draws.push([carShade,shadow,.25*(1-sat(driver.rise/16+(driver.rollLift||0)/4)),false])
  }
@@ -5974,9 +6342,9 @@ function read(key,fallback){try{return JSON.parse(localStorage.getItem(prefix+ke
 function write(key,v){try{localStorage.setItem(prefix+key,JSON.stringify(v));return true}catch{return false}}
 const pad=(i,n=2)=>(''+i).padStart(n,'0');
 function timeText(t){let ms=round(t*1000);return pad(floor(ms/60000))+':'+pad(floor(ms/1000)%60)+'.'+pad(ms%1000,3)}
-const courseVersion=id=>id<10?'3':'2',recordKey=id=>'v'+courseVersion(id)+'best'+id;
+const courseVersion=id=>id<11?'3':'2',recordKey=id=>'v'+courseVersion(id)+'best'+id;
 for(let r of routes)saved[r.def.id]=read(recordKey(r.def.id),null);
-const golds=[21,20,26,49,78,57,49,28,45,47,57,67,44,64,28,80,131];
+const golds=[21,20,26,49,78,57,49,28,45,47,28,67,44,64,28,80,131];
 function medal(index){let record=saved[index];if(!record)return 0;let ratio=record.time/golds[index];return ratio<=1?3:ratio<=1.22?2:1}
 let selected=0,menuZone=-1,mode='menu',lastSelection=[0,7,12],noticeTimeout,toastTimeout;
 function toast(msg){
@@ -5999,7 +6367,7 @@ function selectCourse(id,force=false){
   menuZone=zone;document.querySelectorAll('[data-zone]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.zone==zone));
  }
  for(let b of list.children)b.setAttribute('aria-pressed',b.dataset.id==id);
- $('roundName').textContent=id<10?'Layout by Kodub':zones[zone]+' '+pad(r.def.number)+'  /  Time Trial';
+ $('roundName').textContent=id<11?'Layout by Kodub':zones[zone]+' '+pad(r.def.number)+'  /  Time Trial';
  $('courseTitle').textContent=name;
  let width=$('courseTitle').offsetWidth,limit=innerWidth*(innerWidth/innerHeight<.9?.61:.345);
  $('courseTitle').style.transform='scaleX('+min(1.05,limit/width)+')';
@@ -6191,6 +6559,24 @@ function nextNote(){
   else if(s>=f.low-5&&s<f.split)note=outside(f.split-s);
   else if(s>=f.bottom-4&&s<r.finish-19)note={d:r.finish-s,side:center(),label:'Center finish'}
  }
+ if(r.winter?.fourth){
+  const f=r.winter,{at,west,back,home}=f;
+  const cue=(side,label,to,hot=false)=>{note={side,label,d:to==null?-1:to-s,hot}};
+  const q=r.sample(s),u=(q.flat[0]+run.x*cos(q.h))/summerTile;
+  if(s>at(2)&&s<at(22))cue('Right','Wall ahead',at(22));
+  else if(s>=at(22)&&s<at(58)){
+   if(u<f.base+.75)cue('Right','Climb the wall',at(58),s>at(47));
+   else if(run.slip>.16)cue('Left','Level out');
+   else cue('','Hold the wall')
+  }else if(s>=at(58)&&s<west(5))cue(u<f.base+1.3?'Right':u>f.top-1.3?'Left':'','Hold the wall',west(4));
+  else if(s>=west(5)&&s<f.out-14)cue('Left','Drop left',f.drop);
+  else if(s>=f.out-14&&s<f.lip)cue(abs(run.x)>7?(run.x>0?'Left':'Right'):'','Jump straight',f.lip,v<47);
+  else if(s>=f.lip&&s<back(-5))cue('','Stay on the bank');
+  else if(s>=back(-5)&&s<f.bank)cue('Left',v>61?'Brake':'Turn left',f.bank,v>61);
+  else if(s>=f.bank&&s<home(16))cue(s<f.east?'Left':u>f.U(-47)?'Right':'','Narrow gate',home(20));
+  else if(s>=home(22)&&s<home(61))cue('','Center lane',home(62));
+  else if(s>=home(61)&&s<f.finish-10)cue('','Climb to finish',f.finish,v<33)
+ }
  if(r.winter?.third){
   const f=r.winter,{at,ret,tube,home}=f;
   const cue=(side,label,to,hot=false)=>{note={side,label,d:to==null?-1:to-s,hot}};
@@ -6228,7 +6614,7 @@ function nextNote(){
   else if(s>f.back&&s<f.home(170))note={side:'',label:'Climb',d:f.home(170)-s};
   else if(s>f.home(145)&&s<r.finish-22)note={side:abs(run.x)<11?'':run.x>0?'Left':'Right',label:'Center finish',d:r.finish-s}
  }
- if(r.winter&&!r.winter.glacier&&!r.winter.third){
+ if(r.winter&&!r.winter.glacier&&!r.winter.active){
   const f=r.winter,G=summerTile,z=s/G-4;
   if(z>12&&z<51)note={side:'Right',label:v>47?'Brake':'Underpass',hot:v>47,d:38*G+r.start-s};
   else if(z>=51&&z<64)note={side:run.x<-3?'Right':'',label:'Line up',d:66*G-s};
@@ -6322,6 +6708,7 @@ function help(){
  let controls=[['Accelerate','W','↑'],['Steer','A','D','←','→'],['Brake / reverse','S','↓'],driftRow,['Respawn','R'],['Restart track','T'],['Camera','C'],['Pause','Space']];
  let html=controls.map(([name,...buttons])=>'<div class="setting">'+name+'<span>'+buttons.map(k=>'<kbd>'+k+'</kbd>').join(' ')+'</span></div>').join('');
  if(usesGripModel(selected))html+='<p class="technique">Steer and hold S or ↓ to drift. Stay on the gas to carry speed. Release the brake and countersteer to straighten out.</p>';
+ if(selected===10)html+='<p class="technique">Climb the right wall after gate 1. Hold your height around the corner, then steer left after gate 2. Jump straight from the middle of the deck and land on the bank. Turn left for the narrow fourth gate and line up with the vertical finish.</p>';
  if(selected===9)html+='<p class="technique">Climb the left wall after checkpoint 1. Drop right for the hairpin, then follow the bends under the bridge. Take the high slot on the bank. After checkpoint 5, climb the left wall before the corner. Enter the pipe on the right, switch left at the second block and land in the center.</p>';
  if(selected===8)html+='<p class="technique">Pick an opening on the descent. Cross to the right bank, hold the narrow lane, then climb right again. Straighten the car before each drop. Turn left across the snowfield and aim for the covered gate. Keep your speed up on the two climbs.</p>';
  if(selected===7)html+='<p class="technique">Move right under the bridge, then straighten up for the narrow offset. Turn right after the first gate and stay high on the bank to pass the tall block. Drop toward gate 2, then drift right onto the finish bridge.</p>';

@@ -341,8 +341,7 @@ const courses=[
  ['Winter 2',1,1,'glacier'],
  ['Winter 3',1,2,'vault'],
  ['Winter 4',1,2,'spire'],
- ['Whiteout',1,2,
-  'S44 L57:55 R98:44 S33 B V33 S44 C S24 R81:45 F140 L146:33 S39 U113:30 S29 W169:59:86 S40 C S46 E-93:46 N114:3.8 S25 R85:41 D119:29 S42 B J71:3.4:4.4 S37 C T101 S32 O202 R136:37 S46 C S52 B V-27 S38 W-144:62:86 S42 R110:32 L65:43 S55'],
+ ['Winter 5',1,2,'switchback'],
  ['Dust Bowl',2,0,
   'S51 L46:51 R81:49 L71:52 S26 C S44 B J54:-2.2:5.25 S46 R128:44 S31 L77:48 S33 C S27 U94:27 R102:44 S18 T104 S34 L134:33 S28 D92:26 S33 C S63 W-140:62 S39 E89:54 S35 R114:42 S59'],
  ['Red Mesa',2,1,
@@ -1233,6 +1232,147 @@ function spirePlan(){
  };
  return f
 }
+// Winter 5, adapted from the supplied Kodub grid. Develop the two
+// quarter turns in the vertical wall into a continuous driving surface.
+// After the first bank +u is forward, -v is to the driver's right.
+function switchbackPlan(){
+ const G=summerTile,H=PI/2,F=frostScale,arc=4*H,start=4*G;
+ const at=z=>(72-z)*G,bend=at(38),straight=bend+18*H*G,east=x=>straight+(x+70)*G;
+ const first=42+arc,second=first+28,back=second+arc,B=back+42,U=x=>B-x,home=x=>east(U(x));
+ const L=18-arc-5, length=t=>2*t*Math.hypot(1,2*t)+Math.asinh(2*t);
+ const low=L+length(1)+12*F,V=z=>low-(z-34)*F,J=V(58)-length(1);
+ const gates=[east(-20),east(first+10)],finish=home(-84);
+ const f={fifth:true,start,finish,gates,at,bend,straight,east,first,second,back,U,home,L,low,V,J,restartSpeed:{2:36}};
+ // Project the bank normal onto both axes without adding yaw as it rolls.
+ function plane(u,y,v,dx,dz){
+  const n=unit([-dx,1,-dz]),[a,b,c]=n,k=1/(1+b);
+  return axes(gridPoint(u,y,v),[1-k*a*a,-a,-k*a*c],n,[-k*a*c,-c,1-k*c*c])
+ }
+ function entry(u,v){
+  if(v>=50)return axes(gridPoint(u,5,v));
+  if(v>=38){
+   const t=(50-v)/12;
+   return plane(u,5-.5*(u+88)*smooth(t),v,-.5*smooth(t),(u+88)*t*(1-t)/4)
+  }
+  if(u< -70){
+   const x=u+70,z=v-38,l=Math.hypot(x,z);
+   return plane(u,5+.5*(l-18),v,.5*x/l,.5*z/l)
+  }
+  if(u<=-34)return plane(u,5+.5*(20-v),v,0,-.5);
+  if(u< -22){
+   const t=(-22-u)/12;
+   return plane(u,3+.5*(24-v)*smooth(t),v,(v-24)*t*(1-t)/4,-.5*smooth(t))
+  }
+  return axes(gridPoint(u,3,v))
+ }
+ // The floor, curved launch and vertical section have no artificial seams.
+ function climb(u,v){
+  const t=clamp((18-v)/4,0,H),c=cos(t),s=sin(t);
+  return axes(gridPoint(u,7-4*c+max(0,18-arc-v),18-4*s+max(0,v-18)),X,[0,c,s],[0,-s,c])
+ }
+ function wrap(u,v){
+  const y=12+L-v;
+  if(u<first){
+   const t=(u-42)/4,c=cos(t),s=sin(t);
+   return axes(gridPoint(42+4*s,y,18-4*c),[c,0,s],[-s,0,c],[0,-1,0])
+  }
+  if(u<=second)return axes(gridPoint(46,y,18+u-first),Z,[-1,0,0],[0,-1,0]);
+  const t=(u-second)/4,c=cos(t),s=sin(t);
+  return axes(gridPoint(42+4*c,y,46+4*s),[-s,0,c],[-c,0,-s],[0,-1,0])
+ }
+ // Both lips meet a 1:2 bank tangentially. Invert the length of the
+ // parabolic section so the tyres travel at constant speed across it.
+ function slope(u,v){
+  const x=B-u,side=x>0,lip=side?L:J,Z0=side?50:62,Y0=side?12:18;
+  let z,y,c,s;
+  if(v<=lip){z=Z0;y=Y0+lip-v;c=0;s=1}
+  else if(v<lip+length(1)){
+   let t=(v-lip)/length(1);
+   for(let i=0;i<4;i++)t-=(length(t)-(v-lip))/(4*Math.hypot(1,2*t));
+   z=Z0-4*t*t;y=Y0-4*t;s=1/Math.hypot(1,2*t);c=2*t*s
+  }else{z=34+(low-v)/F;y=2+.5*(z-34);c=1/F;s=c*.5}
+  return axes(gridPoint(x,y,z),[-1,0,0],[0,c,-s],[0,-s,-c])
+ }
+ const {region,rect,rail,panel,curve}=iceMesh(f);
+ const angle=atan2(3,4);
+ const chicane=(t,k)=>[-82-(10+k)*cos(t*angle),62-(10+k)*sin(t*angle)];
+ const reverse=(t,k)=>[-98+(10-k)*cos((1-t)*angle),50+(10-k)*sin((1-t)*angle)];
+ const turn=(t,k)=>[-70-(18+k)*cos(t*H),38-(18+k)*sin(t*H)];
+ Object.assign(f,{entry,climb,wrap,slope,chicane,reverse,turn});
+ region(entry,0);
+ rect(-94,-90,62,72,1,3);
+ rail(1,[[-90,72],[-90,62]]);rail(-1,[[-94,72],[-94,62]]);
+ curve(chicane,24);curve(reverse,24);
+ rect(-90,-86,38,50,10,24);
+ rail(1,[[-86,50],[-86,38]]);rail(-1,[[-90,50],[-90,38]]);
+ curve(turn,72);
+ rect(-70,-58,18,22,3);rect(-58,-34,18,26,6,2);
+ rect(-34,-22,22,26,24,10);rect(-22,-18,22,26);
+ rail(-1,[[-70,18],[-34,18],[-34,22],[-18,22]]);
+ rail(1,[[-70,22],[-58,22],[-58,26],[-18,26]]);
+ region(climb,1);
+ rect(-18,-2,22,26,4);rect(-18,38,18,22,14);
+ rect(-18,38,18-arc,18,14,32);rect(-18,38,L,18-arc,14,2);rect(-18,42,L-8,L,15,2);
+ rail(1,[[-18,26],[-2,26],[-2,22],[38,22]]);
+ rail(-1,[[-18,22],[-18,L-8],[42,L-8]],'Over the wall');
+ rail(1,[[38,22],[38,L],[42,L]],'Climb the right wall');
+ region(wrap,2);
+ rect(42,first,L-8,L,36,2);rect(first,second,L-8,L,7,2);rect(second,back,L-8,L,36,2);
+ rail(-1,[[42,L-8],[back,L-8]],'Over the wall');
+ rail(1,[[42,L],[back,L]],'Hold the wall');
+ region(slope,3);
+ rect(back,U(10),L-8,L,8,2);rect(back,U(10),L,V(46),8,32);rect(back,U(10),V(46),low,8,3);
+ const p=(x,z)=>[U(x),V(z)];
+ panel(p(10,46),p(2,38),p(10,38),p(10,38));
+ rect(U(10),U(-14),V(38),low,6);
+ panel(p(-14,38),p(-34,58),p(-34,38),p(-14,38));
+ rect(U(-14),U(-34),V(38),low,5);
+ rect(U(-34),U(-66),V(58),low,8,6);
+ panel(p(-66,58),p(-82,58),p(-82,50),p(-66,34));
+ rect(U(-34),U(-82),J,V(58),12,32);
+ rect(U(-34),U(-98),J-4,J,16);
+ rail(1,[[back,L],[back,low]]);
+ rail(1,[p(42,34),p(-66,34),p(-82,50)]);
+ rail(-1,[[back,L-8],[U(10),L-8],[U(10),V(46)],p(2,38),p(-14,38),p(-34,58),[U(-34),J-4],[U(-98),J-4]],'Over the edge');
+ rail(1,[p(-82,50),[U(-82),J],[U(-98),J]],'Missed the finish wall');
+ const bounds=[east(-18),east(42),east(back)];
+ f.active=(e,s)=>(!e.phase||s>=bounds[e.phase-1]-6)&&(e.phase===3||s<=bounds[e.phase]+6);
+ f.distance=(u,v)=>{
+  if(u>=-70)return east(u);
+  return v>38?at(v):bend+18*G*atan2(38-v,-70-u)
+ };
+ f.sample=s=>{
+  let u,v,h=H,w=2,o=2,phase=0,fn=entry;
+  if(s<bend){
+   h=PI;v=72-s/G;
+   u=v>=62?-92:v>56?-82-sqrt(100-(62-v)**2):v>50?-98+sqrt(100-(v-50)**2):-88
+  }else if(s<straight){
+   const t=(s-bend)/(18*G);
+   h=PI-t;u=-70-18*cos(t);v=38-18*sin(t)
+  }else{
+   u=(s-straight)/G-70;
+   if(u< -18){
+    v=20+4*ease(-58,-34,u);
+    w=v-(u< -34?18:22);o=(u< -58?22:26)-v
+   }else if(u<42){
+    phase=1;fn=climb;
+    v=lerp(24,L-4,ease(-18,38,u));
+    w=v-L+8;o=(u< -2?26:u<38?22:L)-v
+   }else if(u<back){
+    phase=2;fn=wrap;v=L-4;w=o=4
+   }else{
+    phase=3;fn=slope;
+    const x=B-u;
+    v=lerp(L-4,V(36),ease(42,2,x))+ (J-2-V(36))*ease(-14,-82,x);
+    const top=x>10?L-8:x>2?V(36+x):x> -14?V(38):x> -34?V(24-x):J-4;
+    w=v-top;o=(x> -66?low:x> -82?V(-32-x):J)-v
+   }
+  }
+  const q={s,h,flat:[u*G,0,v*G],phase,k:0,grade:0,bank:0,width:w*G,outer:o*G,kind:'ice',surface:fn};
+  return Object.assign(q,winterPose(q,0))
+ };
+ return f
+}
 function winterPose(q,x){
  return yaw((q.surface||winterSurface)((q.flat[0]+x*cos(q.h))/summerTile,(q.flat[2]-x*sin(q.h))/summerTile,q.home),q.h)
 }
@@ -2022,6 +2162,25 @@ function buildRoute(def,branch=1){
   for(const [s,end,radius] of [[bend,straight,18],[drop,out,21],[bank,east,18]])
    turns.push({s,end,sg:-1,radius:radius*G,angle:PI/2})
  }
+ function winterFive(){
+  const G=summerTile,f=winter=switchbackPlan();
+  const {at,bend,straight,east,first,second,back,home}=f;
+  start=f.start;finish=f.finish;cps.push(...f.gates);
+  const marks=[['grid',start],['offset',at(62)],['roll in',at(50)],['left',bend],['gallery',straight],
+   ['crossover',east(-58)],['exit',east(-34)],['first gate',cps[0]],['wall entry',east(-18)],
+   ['cutout',east(-2)],['end of ramp',east(38)],['corner',east(42)],['wall',east(first)],
+   ['second gate',cps[1]],['corner',east(second)],['drop',east(back)],['taper',home(10)],
+   ['neck',home(2)],['fan',home(-14)],['climb',home(-34)],['funnel',home(-66)],
+   ['last wall',home(-82)],['finish',finish],['runoff',home(-98)]];
+  points.push(f.sample(0));
+  for(const [name,end] of marks){
+   const n=Math.ceil((end-tally)/.86);
+   parts.push([name,tally,end]);
+   for(let i=1;i<=n;i++)points.push(f.sample(lerp(tally,end,i/n)));
+   tally=end
+  }
+  turns.push({s:bend,end:straight,sg:-1,radius:18*G,angle:PI/2})
+ }
  function summerSeven(sg){
   const G=summerTile,H=PI/2,pt=gridPoint;
   const f=seventh={side:sg};
@@ -2131,7 +2290,7 @@ function buildRoute(def,branch=1){
   span('finish',4,t=>[0,0,-8-4*t,3*PI]);finish=tally;
   span('runoff',5,t=>[0,0,-12-5*t,3*PI])
  }
- if(def.id===0)summerOne();else if(def.id===1)summerTwo();else if(def.id===2)summerThree();else if(def.id===3)summerFour();else if(def.id===4)summerFive();else if(def.id===5)summerSix();else if(def.id===6)summerSeven(branch);else if(def.id===7)winterOne();else if(def.id===8)winterTwo();else if(def.id===9)winterThree();else if(def.id===10)winterFour();else{
+ if(def.id===0)summerOne();else if(def.id===1)summerTwo();else if(def.id===2)summerThree();else if(def.id===3)summerFour();else if(def.id===4)summerFive();else if(def.id===5)summerSix();else if(def.id===6)summerSeven(branch);else if(def.id===7)winterOne();else if(def.id===8)winterTwo();else if(def.id===9)winterThree();else if(def.id===10)winterFour();else if(def.id===11)winterFive();else{
  push([0,16,-27],0); line(27); start=tally;
  for(let token of def.plan.split(' ')){
   let type=token[0],[a,b,c]=token.slice(1).split(':').map(Number),base=tally,origin=at,hd=heading,vec=dir(hd),rgt=side(hd);
@@ -2233,7 +2392,7 @@ function sevenSide(side){return side<0?leftSeven:routes[6]}
 // Road-space dynamics. Integrate position, yaw, slip and vertical flight at 120 Hz.
 const step=1/120, signOf=Math.sign;
 // Opt in by course so the same controls, physics and camera always travel together.
-const usesGripModel=id=>(id>=0&&id<=10)||id===16;
+const usesGripModel=id=>(id>=0&&id<=11)||id===16;
 function curveLoad(q){
  if(q.kind==='W')return 1-.76*sin(q.bank)**2;
  if(q.kind==='bank')return 1-.27*abs(sin(q.bank));
@@ -2925,6 +3084,13 @@ function winterMove(d,q,forward,lateral,dt){
  const r=d.track,f=r.winter,G=summerTile,c=cos(q.h),a=sin(q.h),oldX=d.x;
  const side=oldX+lateral*dt;
  let x=(q.flat[0]+side*c+forward*a)/G,z=(q.flat[2]-side*a+forward*c)/G;
+ if(f.fifth&&q.phase===0&&q.s>f.at(51)){
+  // The opening bank is defined by horizontal coordinates. Project
+  // tyre travel into that plane at mid-step, including cross-bank drift.
+  const startX=(q.flat[0]+oldX*c)/G,startZ=(q.flat[2]-oldX*a)/G;
+  const m=f.entry((startX+x)/2,(startZ+z)/2),dx=x-startX,dz=z-startZ;
+  x=startX+dx*m.r[0]+dz*m.f[0];z=startZ+dx*m.r[2]+dz*m.f[2]
+ }
  let heading=q.h+d.slip;
  if(f.fourth&&(d.flight||q.s<=f.lip&&x<f.U(26))&&q.s>=f.back(28)){
   // Roll out the slope under the projectile, keeping its world X velocity.
@@ -3757,7 +3923,7 @@ function trackMesh(rd){
   for(let sg of [-1,1])banner(m,shift(A,(edgeWidth(A,sg)+.485)*sg,-.76,0),6.42,round(s/76)%2===0?pal.accent:dark,sg)
  }
  function arch(s,finish,check,lane=0){
-  let A=at(s),w=A.width,c=finish?(rd.def.id===1?red:gold):check?(rd.def.id<11?gold:mint):0x55ff98;
+  let A=at(s),w=A.width,c=finish?(rd.def.id===1?red:gold):check?(rd.def.id<12?gold:mint):0x55ff98;
   if(rd.winter)w+=.53;
   if(rd.winter?.glacier&&s===rd.cps[1])c=mint;
   if(rd.seventh&&s===rd.cps[0]){
@@ -3798,7 +3964,7 @@ function trackMesh(rd){
    m.box(A,0,.025,0,w*2-.74,.034,.521,c,3)
   }
  }
- if(rd.def.id>10)arch(rd.start+8,false,false);
+ if(rd.def.id>11)arch(rd.start+8,false,false);
  else m.box(at(rd.start+3.65),0,.027,0,11.3,.046,.35,gold,3);
  rd.cps.forEach(s=>arch(s,false,true));arch(rd.finish,true,false);
  for(let sg of [-1,1]){
@@ -4779,6 +4945,7 @@ function winterScenery(m,r,small=false){
    a=b
   }
  }
+ if(f.fifth)return switchbackScenery(m,r,small);
  if(f.fourth)return spireScenery(m,r,small);
  if(f.third)return vaultScenery(m,r,small);
  if(f.glacier)return glacierScenery(m,r,small);
@@ -5498,6 +5665,131 @@ function spireScenery(m,r,small){
  for(let x of [3,7,11,15])mark(landing,U(-46-(x-3)/6),E(x),-PI+.17,ice,2.64);
  for(let x of [46,51,56,61,65,69,74,79,84])
   mark(landing,U(-44),E(x),-PI,x<60?ice:sky,2.85)
+}
+
+// Winter 5. The lines, arrows and vertical seams are drawn on the very
+// same surfaces used by the tyres, including both curved wall returns.
+function switchbackScenery(m,r,small){
+ const f=r.winter,G=summerTile,H=PI/2,{entry,climb,wrap,slope,U,V,L,J,first,second,back,low}=f;
+ const {navy,blue,stone,ice,sky,amber,snow,A,box,wall,board,mark,stripe}=iceDetails(m,small);
+ const point=gridPoint;
+ const face=(a,b,c=stone,base=-.2)=>m.quad(a,b,[b[0],base,b[2]],[a[0],base,a[2]],c);
+ const roof=0x253e5e;
+ // Snow shed over the S-bend. Leave a clear opening beyond the white edges.
+ wall(-94,-90,61.99,72,4.7);
+ wall(-97.96,-94.12,46,62,8.1,-3.87,blue);
+ wall(-85.88,-82.04,46,62,8.1,-3.87,blue);
+ for(let k of [-1,1]){
+  const R=roll(A(-90+2.97*k,10.45,54),k*Math.atan(.88));
+  m.box(R,0,0,0,8.11*G,.62*G,16.25*G,roof);
+  m.box(R,0,.37*G,0,8.27*G,.139*G,16.42*G,snow);
+  for(let z of [46,50,54,58,62]){
+   box(-90+4.34*k,6.46,z,.39,3.72,.29,navy);
+   if(!small){
+    const B=shift(R,0,0,(z-54)*G);
+    m.box(B,0,-.38*G,0,8.2*G,1.28,1.04,navy);
+    m.box(B,0,-.547*G,0,8.03*G,.107,.42,sky,3);
+    box(-90+4.13*k,6.55,z,.058,3.1,.097,sky,3)
+   }
+  }
+ }
+ // The banked gallery has two lanes and only the lower lane continues.
+ for(let z of [16,28]){
+  for(let x of [-56,-36])wall(x-1.98,x+1.98,z-1.89,z+1.89,9,-3.87,blue);
+  wall(-54,-38,z-1.9,z+1.9,6.69);
+  wall(-54,-38,z-2,z+2,9.58,8.91,blue)
+ }
+ wall(-54,-38,18,26,9.58,8.91,roof);
+ wall(-33.94,-30.14,18.04,21.9,6.12,-3.87,blue);
+ wall(-18,-2,26.11,29.9,3.94);
+ wall(-1.9,38,22.11,25.96,4.84,-3.87,stone);
+ wall(-1.91,1.96,22.1,25.98,6.59,-3.87,blue);
+ // Buttresses go behind the right wall. The exposed lower edge of the
+ // raised section is left open at the end of the quarter pipe.
+ wall(-18.02,38,10,13.76,19.96,-3.87,blue);
+ wall(46.24,50.05,18,46,19.96,-3.87,roof);
+ wall(10,42,50.24,54,19.96,-3.87,blue);
+ for(let i=0;i<18;i++){
+  const a=38+(i/18)*4,b=38+((i+1)/18)*4;
+  face(climb(a,L-.03).p,climb(b,L-.03).p);
+  const c=18-TAU+(TAU+4)*i/18,d=18-TAU+(TAU+4)*(i+1)/18;
+  face(climb(38,c).p,climb(38,d).p)
+ }
+ for(let z=18;z<46;z+=4)face(point(46,12,z),point(46,12,z+4),blue);
+ for(let u of [42,second])for(let i=0;i<24;i++){
+  const a=wrap(u+i*TAU/24,L).p,b=wrap(u+(i+1)*TAU/24,L).p;
+  face(a,b,i%6<3?stone:blue)
+ }
+ wall(42.1,46,30,46,2,-3.87,stone);
+ wall(-66,42.05,30.45,33.91,4.27,-3.87,blue);
+ wall(-82,-34,62.27,65.96,21.89,-3.87,blue);
+ wall(-98,-82,62.27,65.96,21.89,18.11,roof);
+ // Stitch the sloping end faces and diagonal cuts to the snow below.
+ for(let [x,z,X,Z] of [[10,46,2,38],[2,38,-14,38],[-14,38,-34,58],[-66,34,-82,50],[-82,50,-82,58],[42,34,42,46]]){
+  const a=slope(U(x),V(z)).p,b=slope(U(X),V(Z)).p;
+  face(a,b);
+  if(!small)m.beam(plus(a,Y,-.9),plus(b,Y,-.9),.38,.38,navy)
+ }
+ for(let [x,v,end] of [[10,L-8,V(46)],[-34,J-4,V(58)],[-82,J,V(58)],[42,L,V(46)]])
+  for(let i=0;i<20;i++)face(slope(U(x),lerp(v,end,i/20)).p,slope(U(x),lerp(v,end,(i+1)/20)).p,blue);
+ if(small)return;
+ // Blue and white checks, corner boards and lighting in the two portals.
+ for(let k of [-1,1]){
+  const x=-90+k*4.099;
+  for(let i=0;i<16;i++)for(let j=0;j<3;j++)
+   box(x,5.55+j,46.5+i,.025,.986,.99,(i+j)%2?blue:ice);
+  box(x,8.14,54,.036,.069,15.86,sky,3);
+  for(let i=0;i<7;i++)box(-53+i*2.31,8.82,22+3.63*k,1.82,.114,.12,ice,3);
+  for(let x of [-56,-36]){
+   box(x,6.01,22+4.08*k,3.94,.17,.068,sky,3);
+   box(x,3.58,22+4.08*k,3.94,.39,.068,navy)
+  }
+ }
+ for(let x=-54;x<=-38;x+=4){
+  box(x,8.8,22,.16,.31,15.87,navy);
+  box(x,8.611,22,.073,.057,7.74,sky,3)
+ }
+ for(let i=0;i<14;i++)box(-18+i*4,8.16,9.88,.58,23,.4,navy);
+ for(let z=18;z<=46;z+=4)box(46.16,8.23,z,.09,7.4,.4,navy);
+ for(let x=-80;x<=-36;x+=4)box(x,14.8,65.98,.64,14.45,.4,navy);
+ for(let t of [.13,.35,.57,.79,.97]){
+  const [x,z]=f.turn(t,2.74);
+  board(x,7.06,z,PI-t*H,-1,10,ice)
+ }
+ board(-33.99,5.53,19.86,H,-1,11.72);
+ board(-2.025,4.31,24,H,1,13.44);
+ board(29.8,5.54,22.99,H-.97,1,10.14,sky);
+ for(let x=-64;x<=40;x+=4){
+  box(x,3.15,33.933,3.94,1.76,.09,ice);
+  const panel=A(x,3.15,34.006,PI);
+  for(let i=-1;i<=1;i++)chevron(m,panel,i*4.78,0,-.046,3.58,5.77,1,blue);
+  box(x,4.09,33.96,3.94,.058,.14,sky,3)
+ }
+ // Arrowheads on the ironwork point towards the two wall exits.
+ for(let [x,z,a] of [[-92,63.4,.08],[-91.5,58.8,.34],[-90,56,.64],[-88.49,53.1,.31],[-88,48.8,0]])mark(entry,x,z,PI-a,ice,2.95);
+ for(let x of [-62,-56,-51,-46,-41,-37]){
+  const z=20+4*ease(-58,-37,x);
+  mark(entry,x,z,H-(x< -41?.25:0),gold,2.84)
+ }
+ for(let x=-16;x<38;x+=4)stripe(climb,[x,18],[x,L-8],.215,ice,72);
+ for(let x=42;x>=10;x-=4)stripe(slope,[U(x),L-8],[U(x),V(46)],.215,ice,58);
+ for(let x=-34;x>=-82;x-=4)stripe(slope,[U(x),V(58)],[U(x),J-4],.215,ice,47);
+ for(let h of [1.03,6.97]){
+  stripe(climb,[26,L-h],[42,L-h],.225,sky,4);
+  stripe(wrap,[42,L-h],[first,L-h],.225,sky,36);
+  stripe(wrap,[first,L-h],[second,L-h],.225,sky,8);
+  stripe(wrap,[second,L-h],[back,L-h],.225,sky,36)
+ }
+ for(let [x,v] of [[-15,23.75],[-10,22.37],[-5,20.8],[0,18.77],[5,16.03],[10,13.1],[15,10.21],[20,7.4],[25,5.2],[30,3.31],[35,2.72]])
+  mark(climb,x,v,H+(x<25?.51:x<32?.29:0),gold,2.93);
+ for(let u of [first+4,first+15,first+21,second-1.7])mark(wrap,u,L-4,H,sky,3.21);
+ for(let [x,v] of [[39,3.36],[35,5.24],[31,7.8],[27,10.73],[23,13.9],[19,17.4],[15,20.26],[11,22.3],[7,23.46]])
+  mark(slope,U(x),v,H-(x>15?.66:x>9?.42:.14),gold,3.21);
+ for(let x of [2,-3,-8,-13])mark(slope,U(x),V(36),H,sky,2.78);
+ for(let x=-18;x>=-78;x-=5){
+  const v=lerp(V(36),J-2,ease(-14,-82,x));
+  mark(slope,U(x),v,H+.63*ease(-14,-29,x)*ease(-81,-63,x),x< -68?sky:gold,3.24)
+ }
 }
 
 let bg,lot,stageZone=-1,stageDirty=true;
@@ -6342,9 +6634,9 @@ function read(key,fallback){try{return JSON.parse(localStorage.getItem(prefix+ke
 function write(key,v){try{localStorage.setItem(prefix+key,JSON.stringify(v));return true}catch{return false}}
 const pad=(i,n=2)=>(''+i).padStart(n,'0');
 function timeText(t){let ms=round(t*1000);return pad(floor(ms/60000))+':'+pad(floor(ms/1000)%60)+'.'+pad(ms%1000,3)}
-const courseVersion=id=>id<11?'3':'2',recordKey=id=>'v'+courseVersion(id)+'best'+id;
+const courseVersion=id=>id<12?'3':'2',recordKey=id=>'v'+courseVersion(id)+'best'+id;
 for(let r of routes)saved[r.def.id]=read(recordKey(r.def.id),null);
-const golds=[21,20,26,49,78,57,49,28,45,47,28,67,44,64,28,80,131];
+const golds=[21,20,26,49,78,57,49,28,45,47,28,27,44,64,28,80,131];
 function medal(index){let record=saved[index];if(!record)return 0;let ratio=record.time/golds[index];return ratio<=1?3:ratio<=1.22?2:1}
 let selected=0,menuZone=-1,mode='menu',lastSelection=[0,7,12],noticeTimeout,toastTimeout;
 function toast(msg){
@@ -6367,7 +6659,7 @@ function selectCourse(id,force=false){
   menuZone=zone;document.querySelectorAll('[data-zone]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.zone==zone));
  }
  for(let b of list.children)b.setAttribute('aria-pressed',b.dataset.id==id);
- $('roundName').textContent=id<11?'Layout by Kodub':zones[zone]+' '+pad(r.def.number)+'  /  Time Trial';
+ $('roundName').textContent=id<12?'Layout by Kodub':zones[zone]+' '+pad(r.def.number)+'  /  Time Trial';
  $('courseTitle').textContent=name;
  let width=$('courseTitle').offsetWidth,limit=innerWidth*(innerWidth/innerHeight<.9?.61:.345);
  $('courseTitle').style.transform='scaleX('+min(1.05,limit/width)+')';
@@ -6559,6 +6851,22 @@ function nextNote(){
   else if(s>=f.low-5&&s<f.split)note=outside(f.split-s);
   else if(s>=f.bottom-4&&s<r.finish-19)note={d:r.finish-s,side:center(),label:'Center finish'}
  }
+ if(r.winter?.fifth){
+  const f=r.winter,{at,east,home,L,V,J}=f,q=r.sample(s);
+  const lane=(q.flat[2]-run.x*sin(q.h))/summerTile;
+  const cue=(side,label,to,hot=false)=>{note={side,label,d:to==null?-1:to-s,hot}};
+  if(s<at(57))cue('Left','Offset',at(62));
+  else if(s<at(49))cue('Right','Straighten up');
+  else if(s>=f.bend&&s<f.straight-20)cue('Left','Banked left');
+  else if(s>=f.straight&&s<east(-34))cue(lane<23?'Left':'','Low exit',east(-34),lane<22.5&&s>east(-44));
+  else if(s>=east(-34)&&s<east(-18))cue('Right','Wall ahead',east(-18));
+  else if(s>=east(-18)&&s<east(38)&&lane>L-1)cue('Right','Climb the wall',east(38),s>east(23));
+  else if(s>=east(-18)&&s<east(f.second))cue(lane<L-6.6||run.slip>.19?'Left':lane>L-1.4?'Right':'','Hold the wall',east(f.second));
+  else if(s>=east(f.second)&&s<home(2)&&lane<V(37.1))cue('Left','Drop left',home(2),s>home(16));
+  else if(s>=east(f.second)&&s<home(-14))cue(lane>V(35)?'Right':lane<V(37)?'Left':'','Narrow shelf',home(-14));
+  else if(s>=home(-14)&&s<home(-82)&&lane>J-.6)cue('Right','Climb to finish',home(-82),s>home(-67));
+  else if(s>=home(-14))cue(lane<J-3?'Left':'','Hold the wall',f.finish)
+ }
  if(r.winter?.fourth){
   const f=r.winter,{at,west,back,home}=f;
   const cue=(side,label,to,hot=false)=>{note={side,label,d:to==null?-1:to-s,hot}};
@@ -6708,6 +7016,7 @@ function help(){
  let controls=[['Accelerate','W','↑'],['Steer','A','D','←','→'],['Brake / reverse','S','↓'],driftRow,['Respawn','R'],['Restart track','T'],['Camera','C'],['Pause','Space']];
  let html=controls.map(([name,...buttons])=>'<div class="setting">'+name+'<span>'+buttons.map(k=>'<kbd>'+k+'</kbd>').join(' ')+'</span></div>').join('');
  if(usesGripModel(selected))html+='<p class="technique">Steer and hold S or ↓ to drift. Stay on the gas to carry speed. Release the brake and countersteer to straighten out.</p>';
+ if(selected===11)html+='<p class="technique">Take the low exit in the tunnel. After gate 1, steer right and climb above the end of the ramp. Hold that height through gate 2. Drop left after the second corner, thread the narrow shelf, then climb right again for the finish.</p>';
  if(selected===10)html+='<p class="technique">Climb the right wall after gate 1. Hold your height around the corner, then steer left after gate 2. Jump straight from the middle of the deck and land on the bank. Turn left for the narrow fourth gate and line up with the vertical finish.</p>';
  if(selected===9)html+='<p class="technique">Climb the left wall after checkpoint 1. Drop right for the hairpin, then follow the bends under the bridge. Take the high slot on the bank. After checkpoint 5, climb the left wall before the corner. Enter the pipe on the right, switch left at the second block and land in the center.</p>';
  if(selected===8)html+='<p class="technique">Pick an opening on the descent. Cross to the right bank, hold the narrow lane, then climb right again. Straighten the car before each drop. Turn left across the snowfield and aim for the covered gate. Keep your speed up on the two climbs.</p>';
